@@ -1,0 +1,34 @@
+modules:
+  function:
+    - key: resolver
+      handler: resolvers/index.handler
+
+  # Supported Bitbucket Forge module: a read-only card in the PR sidebar.
+  # It never approves, rejects, merges, or otherwise changes a pull request.
+  bitbucket:repoPullRequestCard:
+    - key: pr-context-card
+      resource: pr-context-ui
+      resolver:
+        function: resolver
+      title: PR Context Companion
+
+resources:
+  - key: pr-context-ui
+    path: static/frontend/dist
+    tunnel:
+      port: 5173
+
+permissions:
+  scopes:
+    # Required for the card and planned read-only PR retrieval.
+    - read:pullrequest:bitbucket
+    - read:repository:bitbucket
+
+app:
+  # Replace this sentinel with the app ARI created by `forge register` after
+  # `forge login`. An ARI is an identifier, not a secret.
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs24.x
+    architecture: x86_64
+    memoryMB: 512
