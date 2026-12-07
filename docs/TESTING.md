@@ -12,7 +12,7 @@ npm test
 npm run build
 ```
 
-`npm run test:integration` and `npm run test:e2e` currently pass with no tests while their environments are being established. They are not evidence that product integrations work.
+`npm run test:integration` runs adapter and orchestration tests against fabricated transports (`tests/helpers/fakes.ts`): they prove mapping, pagination, truncation and failure handling, **not** that live Atlassian APIs behave as documented. `npm run test:e2e` still has no tests. Live verification is the checklist in docs/INTEGRATIONS.md.
 
 ## Test layers
 
