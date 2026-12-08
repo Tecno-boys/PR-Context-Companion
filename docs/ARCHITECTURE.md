@@ -24,7 +24,7 @@ Planned after feasibility validation
       └─ analysis pipeline: evidence-only findings
 ```
 
-`manifest.yml` deliberately has only `read:pullrequest:bitbucket` and `read:repository:bitbucket`. It has no triggers, merge checks, write scopes, external egress, storage, Jira module, or Confluence module. This keeps the initial permission surface small and makes the product safety claim enforceable.
+`manifest.yml` requests only `read:pullrequest:bitbucket` and `read:repository:bitbucket` as app scopes. It has no triggers, merge checks, write scopes, storage, Jira module, or Confluence module. Its only egress is `api.atlassian.com`/`auth.atlassian.com`, used for the user-authorized Jira/Confluence provider. This keeps the initial permission surface small and makes the product safety claim enforceable.
 
 ## Source boundaries
 
@@ -46,7 +46,11 @@ Planned after feasibility validation
 
 The contract is intentionally evidence-first: an unavailable diff is a limitation, not proof of a missing requirement. Adapters must preserve source URL/ID, snippets, file paths, and any truncation state.
 
-## Cross-product feasibility spike — blocking decision
+## Cross-product feasibility spike — outcome recorded
+
+**Outcome (documentation-based; live verification pending):** Jira and Confluence are reached through user-authorized OAuth 2.0 via Forge external authentication. `requestJira`/`requestConfluence` are unavailable to a Bitbucket app. Full reasoning, consequences and the unverified-items checklist are in [INTEGRATIONS.md](INTEGRATIONS.md#cross-product-decision-d1-2-outcome). The original spike procedure is kept below for the live verification run.
+
+### Original spike procedure
 
 Developer 1 must run this on a disposable Forge development app and record the result in `docs/INTEGRATIONS.md` before coding Jira/Confluence retrieval:
 

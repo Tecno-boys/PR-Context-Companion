@@ -4,7 +4,7 @@
 
 PR Context Companion is a read-only Atlassian Forge app for Bitbucket pull-request review. It gives a reviewer one place to inspect the PR, linked Jira requirements, relevant Confluence material, historical bugs, and evidence-backed risk findings. It assists a human reviewer; it never approves, rejects, merges, or changes code.
 
-This repository is the Codegeist 2026 foundation. The Bitbucket card, Custom UI shell, resolver boundary, TypeScript contracts, tests, CI, and planning documents are implemented. Jira/Confluence retrieval and AI analysis are intentionally scaffolded interfaces, not working integrations yet.
+This repository is the Codegeist 2026 foundation. The Bitbucket card, Custom UI shell, resolver boundary, TypeScript contracts, tests, CI, and planning documents are implemented. Bitbucket, Jira and Confluence retrieval adapters, issue-key discovery, context normalization and AI-output validation are implemented and unit/integration tested against fakes; they have **not yet been run against a live tenant** (see the checklist in docs/INTEGRATIONS.md). AI analysis itself is still a scaffold.
 
 ## The problem
 
@@ -137,7 +137,7 @@ The CI workflow runs dependency installation, linting, type checking, unit tests
 | The card does not show | Confirm the app is deployed and installed in a Bitbucket team workspace, then wait for manifest propagation. |
 | The local UI says context is unavailable | Expected outside a Forge iframe; use `forge tunnel` and open a PR. |
 | Forge rejects the manifest app ID | Run `forge login` and `forge register`, then review the manifest change. |
-| Jira or Confluence data is absent | Expected in this foundation; complete the documented cross-product feasibility spike before enabling adapters. |
+| Jira or Confluence data is absent | The reviewer has not connected Atlassian, or several sites are accessible and none is selected. The card's limitations list says which; see docs/INTEGRATIONS.md. |
 
 ## Team workflow
 
