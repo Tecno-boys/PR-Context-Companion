@@ -9,15 +9,16 @@ export interface AtlassianRequest {
 }
 
 /**
- * Access to the Atlassian cloud REST gateway on behalf of the signed-in user.
+ * Access to Jira and Confluence on one Atlassian site.
  *
- * Why not requestJira/requestConfluence: a Bitbucket Forge app cannot hold
- * Jira/Confluence site scopes (see docs/INTEGRATIONS.md), so Jira and Confluence
- * are reached through Forge external authentication (OAuth 2.0 3LO) instead.
+ * The production implementation (`token-transport.ts`) uses a shared read-only
+ * API token, because a Bitbucket Forge app cannot hold Jira/Confluence scopes
+ * and Forge rejects Atlassian OAuth clients. Paths use the Atlassian gateway
+ * shape (`/ex/<product>/<siteId>/...`); the transport maps them to the site.
  */
 export interface AtlassianTransport {
   hasCredentials(): Promise<boolean>;
-  /** Starts the user consent flow; resolves true when credentials now exist. */
+  /** No consent flow exists with a shared token; resolves whether credentials are configured. */
   requestCredentials(): Promise<boolean>;
   getAccount(): Promise<{ displayName: string } | undefined>;
   send(request: AtlassianRequest, signal: AbortSignal): Promise<RawResponse>;

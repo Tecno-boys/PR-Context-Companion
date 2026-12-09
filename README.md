@@ -137,7 +137,7 @@ The CI workflow runs dependency installation, linting, type checking, unit tests
 | The card does not show | Confirm the app is deployed and installed in a Bitbucket team workspace, then wait for manifest propagation. |
 | The local UI says context is unavailable | Expected outside a Forge iframe; use `forge tunnel` and open a PR. |
 | Forge rejects the manifest app ID | Run `forge login` and `forge register`, then review the manifest change. |
-| Jira or Confluence data is absent | The reviewer has not connected Atlassian, or several sites are accessible and none is selected. The card's limitations list says which; see docs/INTEGRATIONS.md. |
+| Jira or Confluence data is absent | The Atlassian Forge variables are missing or the API token was rejected. The card's limitations list says which; see docs/INTEGRATIONS.md. |
 
 ## Team workflow
 

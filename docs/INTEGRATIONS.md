@@ -7,7 +7,7 @@
 | Bitbucket PR surface | Use `bitbucket:repoPullRequestCard` | The module is supported and supplies repository UUID and PR ID extension context. |
 | UI | Use Custom UI with a resolver | Supported by the card module; the resource is a Vite-built React bundle. |
 | Bitbucket reads | Plan `@forge/api` `requestBitbucket` calls | Forge supports Bitbucket Cloud REST calls. The manifest requests `read:pullrequest:bitbucket` and `read:repository:bitbucket`. |
-| Jira/Confluence reads | **Forge external authentication (OAuth 2.0 3LO) to `api.atlassian.com`** | `requestJira`/`requestConfluence` are not usable from a Bitbucket app. See "Cross-product decision" below. |
+| Jira/Confluence reads | **Outbound `fetch` to the Atlassian site with a shared read-only API token** | `requestJira`/`requestConfluence` are unusable from a Bitbucket app and Forge rejects Atlassian OAuth clients in auth providers. See "Cross-product decision" below. |
 | PR events | Deferred | Forge supports Bitbucket pull-request triggers, but the initial MVP retrieves on demand and avoids background analysis. |
 | Mutating PR actions / merge checks | Explicitly excluded | The product assists reviewers and has no write scopes or merge-check module. |
 
@@ -17,35 +17,32 @@ Sources: [Bitbucket PR card](https://developer.atlassian.com/platform/forge/mani
 
 **Question:** can a Bitbucket-card Forge app read Jira and Confluence?
 
-**Findings from current Forge documentation and developer-community reports:**
+**Findings:**
 
-- Forge multi-app compatibility covers Jira + Confluence only. Bitbucket workspace scopes cannot be combined with Jira/Confluence site scopes in one manifest; deployment fails with "Workspace scopes can not be used with site scopes" (tracked by Atlassian as ECO-223).
-- Therefore `api.asApp().requestJira(...)` / `requestConfluence(...)` are **not** available from this app.
-- Global Apps (EAP) is UI Kit only (`global:ui`); our primary surface is a Custom UI card, so it is not a safe basis.
-- Forge **external authentication** (`providers.auth` + `api.asUser().withProvider(...)`) lets any Forge app call an OAuth 2.0 API, including the Atlassian cloud gateway (`https://api.atlassian.com/ex/jira/{cloudId}/...`, `.../ex/confluence/{cloudId}/...`), on behalf of a consenting user.
+- Forge multi-app compatibility covers Jira + Confluence only. Bitbucket workspace scopes cannot be combined with Jira/Confluence site scopes in one manifest (tracked by Atlassian as ECO-223). `requestJira`/`requestConfluence` are therefore unavailable.
+- Global Apps (EAP) is UI Kit only; our surface is a Custom UI card.
+- Forge external authentication with an Atlassian OAuth 2.0 (3LO) app was **tried and rejected by the platform**: `forge deploy` fails with "Invalid client id ...: Atlassian credentials are not supported in auth providers."
 
-**Decision:** user-authorized OAuth 2.0 (3LO) through Forge external authentication, read-only scopes. Bitbucket continues to use `requestBitbucket` with app permissions. This is the "user-authorized external OAuth" option listed in ARCHITECTURE.md.
+**Decision:** a dedicated, read-only Atlassian account whose API token is stored as an encrypted Forge variable. The resolver calls the configured site (`https://<site>.atlassian.net`) over `fetch` with HTTP Basic auth. Bitbucket still uses `requestBitbucket` with app permissions. The adapters are unchanged; only the transport (`src/integrations/atlassian/token-transport.ts`) differs.
 
-**Consequences (record owner approval before the demo):**
+**Consequences (record owner approval before the demo, and disclose them in the submission):**
 
-- Jira/Confluence access is **per user**: each reviewer sees only what their own Atlassian account can see. This is a feature (permission-respecting) and also means a reviewer must click "Connect Atlassian" once.
-- The manifest now declares egress to `https://api.atlassian.com` and `https://auth.atlassian.com`. The app is therefore not eligible for the "Runs on Atlassian" badge, and the egress must be disclosed in the submission.
-- An Atlassian OAuth 2.0 (3LO) app must be created in the developer console; its client ID goes in the manifest (an identifier) and its secret is stored with `forge providers configure` (never committed).
-- Site selection: if the user can reach several Atlassian sites, set `ATLASSIAN_SITE_URL` (`forge variables set`) or let the reviewer choose in the card. The adapter never guesses among several sites.
+- **Shared identity, not per-user permissions.** Every reviewer sees Jira/Confluence content that the shared account can see, regardless of their own access. This weakens the "permission-respecting" goal. Mitigate by making the account a dedicated user that is read-only and limited to the demo projects/spaces. Never use a personal or admin account.
+- **Classic API tokens carry the account's full permissions.** The code only issues GET requests and one read-only JQL `POST` search, but the token itself is not scoped. Role limits on the account are the real safeguard.
+- **Egress:** the manifest declares `*.atlassian.net` (marked in-scope end-user data), which also makes the app ineligible for "Runs on Atlassian". The code sends credentials only to the single site in `ATLASSIAN_SITE_URL` and refuses any other host. Narrow the manifest wildcard to your exact site if you can.
+- **Secrets:** the token lives only in encrypted Forge variables; it is never in the repo, UI payloads, logs or error messages.
+- A per-user alternative would need a design Forge currently does not offer for Atlassian-to-Atlassian access; revisit if Atlassian adds one.
 
-## Scopes
+## Scopes and permissions
 
-| Scope | Where | Why |
+| Item | Where | Why |
 | --- | --- | --- |
 | `read:pullrequest:bitbucket` | `permissions.scopes` | PR metadata, diffstat, diff, commits |
 | `read:repository:bitbucket` | `permissions.scopes` | Repository metadata |
-| `read:jira-work` | provider scopes | Issues, fields, remote links, JQL search |
-| `read:confluence-content.all` | provider scopes | Page content and CQL content search |
-| `search:confluence` | provider scopes | CQL search |
-| `read:me` | provider scopes | Profile for the connected-accounts display |
-| `offline_access` | provider scopes | Refresh tokens so users are not re-prompted constantly |
+| Egress `*.atlassian.net` | `permissions.external.fetch.backend` | Read Jira and Confluence from the configured site |
+| Shared account permissions | Atlassian admin | Browse access to the relevant Jira projects and Confluence spaces; no write or admin permissions |
 
-All are read-only. There are no write scopes, triggers or merge checks. Scopes can only be added to a provider by changing its `key`, so confirm this list before the first install.
+No Jira/Confluence Forge scopes, triggers, merge checks or write operations exist.
 
 ## Bitbucket adapter
 
@@ -89,8 +86,8 @@ Every product failure is typed (`src/integrations/errors.ts`) and becomes either
 | Situation | Result |
 | --- | --- |
 | No key in PR metadata | `no-linked-issue` + `select-issue` action |
-| Atlassian not connected / token revoked | `atlassian-not-connected` / `atlassian-reauthorization-required` + `connect-atlassian`; Bitbucket context still returned |
-| Several Atlassian sites | `atlassian-site-ambiguous` + `select-site` |
+| Atlassian credentials missing / token rejected | `atlassian-not-connected` / `atlassian-reauthorization-required` + `configure-app` (an administrator must fix it); Bitbucket context still returned |
+| Several Atlassian sites | Not applicable with a shared token (one configured site) |
 | Jira 404 / 403 | `issue-not-found-or-no-access` / `issue-forbidden` |
 | Confluence/Jira search denied, rate limited, timed out | per-source limitation; other sources unaffected |
 | Diff failed, empty, binary-only, truncated | `diff-unavailable` / `diff-binary-only` / `diff-truncated`; `diffAvailable`/`diffTruncated` set |
@@ -103,8 +100,7 @@ All resolvers are read-only. Except `getBootstrap`, they return `ResolverResult<
 | Resolver | Payload | Returns |
 | --- | --- | --- |
 | `getBootstrap` | — | `AppBootstrap` (raw, unchanged shape) |
-| `getAtlassianStatus` | `{ siteId? }` | `AtlassianConnectionStatus` |
-| `connectAtlassian` | `{ siteId? }` | Starts consent, then `AtlassianConnectionStatus` |
+| `getAtlassianStatus` | `{ siteId? }` | `AtlassianConnectionStatus` (`connected` means the app's credentials are configured) |
 | `getPrContext` | `{ manualIssueKeys?, siteId? }` | `PrContext` (with `limitations`, `issueKeyCandidates`) |
 | `searchJiraIssues` | `{ query, siteId? }` | `JiraIssueSuggestion[]` |
 | `analyzePullRequest` | `{ manualIssueKeys?, siteId? }` | `PrAnalysisResponse` = `{ context, analysis }` |
@@ -113,25 +109,28 @@ All resolvers are read-only. Except `getBootstrap`, they return `ResolverResult<
 
 ## Required manual team setup
 
-1. Each developer installs Node 24 and Forge CLI 16+.
-2. The Forge owner runs `forge login`, `forge register "PR Context Companion"`, and reviews the app ARI change.
-3. Create an **OAuth 2.0 (3LO) app** at developer.atlassian.com → Console, add the read scopes above, and note the client ID and secret.
-4. Put the client ID in `manifest.yml` (`providers.auth[0].clientId`).
-5. Run `forge deploy`, then `forge providers configure atlassian`; follow the prompts, register the redirect URI the CLI prints in the OAuth app, and set the client secret there.
-6. Optional: `forge variables set ATLASSIAN_SITE_URL https://your-site.atlassian.net`.
-7. `forge install` into a Bitbucket **team workspace** (not a personal workspace).
-8. Create fixtures: a PR whose title/branch has a Jira key, an issue with acceptance criteria, a Confluence page linked from that issue, and a known historical bug.
+1. Each developer uses Node 24 and Forge CLI 16+.
+2. The Forge owner runs `forge login`, `forge register "PR Context Companion"`, and commits the new app ID.
+3. In Atlassian admin, create a **dedicated read-only user** (for example `pr-context-reader@yourteam`) with browse access only to the demo Jira projects and Confluence spaces.
+4. Sign in as that user, open https://id.atlassian.com/manage-profile/security/api-tokens and create a **classic API token** (not the Forge CLI token).
+5. Set the Forge variables for each environment:
+   ```bash
+   forge variables set ATLASSIAN_SITE_URL https://your-site.atlassian.net -e development
+   forge variables set ATLASSIAN_API_EMAIL pr-context-reader@yourteam -e development
+   forge variables set --encrypt ATLASSIAN_API_TOKEN -e development   # prompts for the value
+   ```
+6. `npm run build && forge deploy -e development`, then `forge install` into a Bitbucket **team workspace**.
+7. Create fixtures: a PR whose title/branch has a Jira key, an issue with acceptance criteria, a Confluence page linked from that issue, and a known historical bug.
 
 ## Unverified until run against a live tenant
 
 No live Atlassian request has been made from this repository; adapters are verified against fakes of documented response shapes. Check these first:
 
-1. The Atlassian token endpoint accepts Forge's default token-exchange request (if not, add `exchange.overrides` for a JSON body).
-2. The consent flow completes from a Bitbucket card and `hasCredentials()` returns true afterwards.
+1. A classic API token with Basic auth works against `https://<site>.atlassian.net/rest/api/3/...` and `/wiki/rest/api/...` from a Forge `fetch`.
+2. `forge lint` and `forge deploy` accept the `address`/`inScopeEUD` egress entry.
 3. `requestBitbucket` follows the diff endpoint's redirect.
 4. `context.workspaceId` is present in the resolver context on the PR card.
-5. The listed scopes are sufficient for CQL content search and the `/rest/api/3/search/jql` endpoint.
-6. `forge lint` accepts the `providers`, `remotes` and `external.fetch.backend` sections.
+5. The shared account can see the demo issue and Confluence page.
 
 ## Status ledger
 

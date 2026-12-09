@@ -2,10 +2,6 @@ modules:
   function:
     - key: resolver
       handler: resolvers/index.handler
-      # Lets the resolver call api.asUser().withProvider('atlassian', ...) for Jira/Confluence.
-      providers:
-        auth:
-          - atlassian
 
   # Supported Bitbucket Forge module: a read-only card in the PR sidebar.
   # It never approves, rejects, merges, or otherwise changes a pull request.
@@ -22,52 +18,6 @@ resources:
     tunnel:
       port: 5173
 
-# Jira and Confluence are read through user-authorized OAuth 2.0 (Forge external
-# authentication) against the Atlassian cloud gateway. A Bitbucket Forge app
-# cannot declare Jira/Confluence site scopes alongside Bitbucket workspace
-# scopes, so requestJira/requestConfluence are not available here.
-# See docs/INTEGRATIONS.md ("Cross-product decision") before changing this.
-providers:
-  auth:
-    - key: atlassian
-      name: Atlassian (Jira and Confluence, read-only)
-      type: oauth2
-      # An OAuth client ID is an identifier, not a secret. Replace the placeholder with the
-      # client ID of your Atlassian OAuth 2.0 (3LO) app; set the client secret with
-      # `forge providers configure atlassian` and never commit it.
-      clientId: REPLACE_WITH_ATLASSIAN_OAUTH_CLIENT_ID
-      scopes:
-        - read:jira-work
-        - read:confluence-content.all
-        - search:confluence
-        - read:me
-        - offline_access
-      remotes:
-        - atlassian-api
-      bearerMethod: authorization-header
-      actions:
-        authorization:
-          remote: atlassian-auth
-          path: /authorize
-          queryParameters:
-            audience: api.atlassian.com
-            prompt: consent
-        exchange:
-          remote: atlassian-auth
-          path: /oauth/token
-        retrieveProfile:
-          remote: atlassian-api
-          path: /me
-          resolvers:
-            id: account_id
-            displayName: email
-
-remotes:
-  - key: atlassian-api
-    baseUrl: https://api.atlassian.com
-  - key: atlassian-auth
-    baseUrl: https://auth.atlassian.com
-
 permissions:
   scopes:
     # Required for the card and read-only PR retrieval (metadata, diffstat, diff, commits).
@@ -76,14 +26,16 @@ permissions:
   external:
     fetch:
       backend:
-        # Egress used only to call Jira/Confluence as the authorizing user and to run the consent flow.
-        - https://api.atlassian.com
-        - https://auth.atlassian.com
+        # Jira/Confluence are read from the one configured site (ATLASSIAN_SITE_URL) with a shared
+        # read-only API token. The code refuses any host other than that site. Narrow this wildcard
+        # to your exact site (for example https://acme.atlassian.net) once the site is known.
+        # A Bitbucket app cannot hold Jira/Confluence scopes, and Forge rejects Atlassian OAuth
+        # clients in auth providers. See docs/INTEGRATIONS.md ("Cross-product decision").
+        - address: '*.atlassian.net'
+          inScopeEUD: true
 
 app:
-  # Replace this sentinel with the app ARI created by `forge register` after
-  # `forge login`. An ARI is an identifier, not a secret.
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/6a6fac66-2fba-4e04-a2a8-7698c4f14b83
   runtime:
     name: nodejs24.x
     architecture: x86_64

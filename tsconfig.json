@@ -16,7 +16,7 @@
     "noFallthroughCasesInSwitch": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
-    "noEmit": true
+    "noEmit": false
   },
   "include": ["src/**/*", "tests/**/*.ts", "vite.config.ts", "vitest.config.ts", "vitest.e2e.config.ts", "tests/integration/retrieve-context.test"],
   "exclude": ["node_modules", "dist", "static/frontend/dist"]

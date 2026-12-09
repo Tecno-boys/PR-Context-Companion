@@ -24,7 +24,7 @@ Planned after feasibility validation
       └─ analysis pipeline: evidence-only findings
 ```
 
-`manifest.yml` requests only `read:pullrequest:bitbucket` and `read:repository:bitbucket` as app scopes. It has no triggers, merge checks, write scopes, storage, Jira module, or Confluence module. Its only egress is `api.atlassian.com`/`auth.atlassian.com`, used for the user-authorized Jira/Confluence provider. This keeps the initial permission surface small and makes the product safety claim enforceable.
+`manifest.yml` requests only `read:pullrequest:bitbucket` and `read:repository:bitbucket` as app scopes. It has no triggers, merge checks, write scopes, storage, Jira module, or Confluence module. Its only egress is `*.atlassian.net`, used for the shared-token Jira/Confluence reads. This keeps the initial permission surface small and makes the product safety claim enforceable.
 
 ## Source boundaries
 
@@ -48,7 +48,7 @@ The contract is intentionally evidence-first: an unavailable diff is a limitatio
 
 ## Cross-product feasibility spike — outcome recorded
 
-**Outcome (documentation-based; live verification pending):** Jira and Confluence are reached through user-authorized OAuth 2.0 via Forge external authentication. `requestJira`/`requestConfluence` are unavailable to a Bitbucket app. Full reasoning, consequences and the unverified-items checklist are in [INTEGRATIONS.md](INTEGRATIONS.md#cross-product-decision-d1-2-outcome). The original spike procedure is kept below for the live verification run.
+**Outcome (documentation-based; live verification pending):** Jira and Confluence are reached with a shared read-only API token over outbound `fetch` (Forge rejects Atlassian OAuth clients, and `requestJira`/`requestConfluence` are unavailable to a Bitbucket app). Full reasoning, consequences and the unverified-items checklist are in [INTEGRATIONS.md](INTEGRATIONS.md#cross-product-decision-d1-2-outcome). The original spike procedure is kept below for the live verification run.
 
 ### Original spike procedure
 
