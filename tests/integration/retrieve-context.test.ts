@@ -161,7 +161,7 @@ describe('retrieveContext — missing or unusable source context', () => {
     const ctx = await retrieveContext(INPUT, { bitbucket, atlassianError: new IntegrationError('not-connected', 'atlassian', 'x') });
     expect(ctx.pullRequest.id).toBe('42');
     expect(ctx.issueKeyCandidates[0].status).toBe('unchecked');
-    expect(ctx.limitations).toEqual([expect.objectContaining({ code: 'atlassian-not-connected', action: 'connect-atlassian' })]);
+    expect(ctx.limitations).toEqual([expect.objectContaining({ code: 'atlassian-not-connected', action: 'configure-app' })]);
   });
 
   it('ambiguous site asks the reviewer to choose', async () => {

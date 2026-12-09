@@ -104,15 +104,15 @@ export function toLimitation(error: unknown, what: string, source: LimitationSou
       return {
         ...base,
         code: code('atlassian-not-connected'),
-        message: `Jira and Confluence are not connected for this user, so ${what} was skipped. Connect your Atlassian account to include it.`,
-        action: 'connect-atlassian',
+        message: `Jira and Confluence access is not configured for this app, so ${what} was skipped. An administrator must set the Atlassian credentials.`,
+        action: 'configure-app',
       };
     case 'unauthorized':
       return {
         ...base,
         code: code('atlassian-reauthorization-required'),
-        message: `${label} access has expired or was revoked, so ${what} was skipped. Reconnect your Atlassian account.`,
-        action: 'connect-atlassian',
+        message: `The app's ${label} credentials were rejected or have expired, so ${what} was skipped. An administrator must replace the API token.`,
+        action: 'configure-app',
       };
     case 'ambiguous-site':
       return {
@@ -165,8 +165,8 @@ export function toLimitation(error: unknown, what: string, source: LimitationSou
 export function toResolverError(error: unknown): ResolverError {
   if (isIntegrationError(error)) {
     const messages: Partial<Record<IntegrationErrorKind, string>> = {
-      'not-connected': 'Connect your Atlassian account to read Jira and Confluence context.',
-      unauthorized: 'Your authorization has expired. Reconnect and try again.',
+      'not-connected': 'Jira and Confluence access is not configured for this app.',
+      unauthorized: 'The app\'s Atlassian credentials were rejected or have expired.',
       forbidden: 'Access was denied. Check the app permissions and your access to this pull request.',
       'not-found': 'The requested content was not found or is not visible to you.',
       'rate-limited': 'The product API is rate limiting requests. Try again shortly.',

@@ -107,11 +107,9 @@ describe('resolver service — getPrContext', () => {
 });
 
 describe('resolver service — connection and manual selection', () => {
-  it('reports not-connected, then connects and lists sites', async () => {
-    const { svc, atlassian } = service({ atlassian: { connected: false } });
-    expect(await svc.getAtlassianStatus({})).toEqual({ ok: true, data: { state: 'not-connected' } });
-    const connected = await svc.connectAtlassian({});
-    expect(atlassian.consent.requested).toBe(1);
+  it('reports not-connected, or connected with the available site', async () => {
+    expect(await service({ atlassian: { connected: false } }).svc.getAtlassianStatus({})).toEqual({ ok: true, data: { state: 'not-connected' } });
+    const connected = await service().svc.getAtlassianStatus({});
     expect(connected).toMatchObject({ ok: true, data: { state: 'connected', selectedSiteId: CLOUD_ID, sites: [{ id: CLOUD_ID, name: 'Acme', url: SITE_URL }] } });
   });
 

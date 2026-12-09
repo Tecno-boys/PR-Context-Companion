@@ -225,7 +225,7 @@ export interface ContextLimitation {
   severity: 'info' | 'warning';
   message: string;
   /** What the UI can offer the reviewer to resolve it. */
-  action?: 'connect-atlassian' | 'select-site' | 'select-issue' | 'retry' | 'check-permissions';
+  action?: 'configure-app' | 'select-site' | 'select-issue' | 'retry' | 'check-permissions';
   retryable?: boolean;
 }
 

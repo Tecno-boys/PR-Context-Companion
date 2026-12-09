@@ -196,13 +196,6 @@ export function createResolverService(config: ServiceConfig) {
     getAtlassianStatus: (payload: unknown): Promise<ResolverResult<AtlassianConnectionStatus>> =>
       guard(() => connectionStatus(parseSiteId(asRecord(payload).siteId))),
 
-    /** Starts the OAuth consent flow for the signed-in user, then reports status. */
-    connectAtlassian: (payload: unknown): Promise<ResolverResult<AtlassianConnectionStatus>> =>
-      guard(async () => {
-        await config.atlassianTransport.requestCredentials();
-        return connectionStatus(parseSiteId(asRecord(payload).siteId));
-      }),
-
     getPrContext: (ctx: unknown, payload: unknown): Promise<ResolverResult<PrContext>> =>
       guard(() => loadContext(ctx, payload)),
 
