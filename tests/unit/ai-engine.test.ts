@@ -1045,3 +1045,129 @@ describe('Additional risk heuristics', () => {
     expect(findings.some(f => f.id === 'f-missing-test-evidence')).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Integration readiness: Dev 1 PrContext fields and end-to-end scenarios
+// ---------------------------------------------------------------------------
+
+describe('Integration readiness scenarios', () => {
+  it('changedFilesTruncated prevents potential-gap and missing-implementation conclusions', async () => {
+    const ctx: PrContext = {
+      ...samplePrContext,
+      diffText: undefined,
+      changedFilesTruncated: true,
+      limitations: [{
+        code: 'files-truncated',
+        source: 'bitbucket',
+        severity: 'warning',
+        message: 'Only the first 2 changed files were retrieved; the list is incomplete.',
+      }],
+    };
+    const req = makeRequirement({
+      text: 'Export all users to a CSV report',
+      acceptanceCriteria: [],
+    });
+    const result = await runAnalysis(ctx, [req], []);
+    expect(validateCanonical(result, ctx).ok).toBe(true);
+    expect(result.requirements[0].status).toBe('needs_human_verification');
+    expect(result.requirements[0].statusExplanation).toContain('changed-file list is truncated');
+    expect(result.findings.some(f => f.category === 'missing-implementation')).toBe(false);
+    expect(result.status).toBe('incomplete');
+    expect(result.limitations).toContain('Only the first 2 changed files were retrieved; the list is incomplete.');
+  });
+
+  it('empty issueKeyCandidates does not make a retrieved Jira requirement not-applicable', () => {
+    const ctx: PrContext = { ...samplePrContext, issueKeyCandidates: [] };
+    const [req] = assessRequirementStatuses(
+      [makeRequirement({ sourceIds: ['PRJ-123'] })],
+      [{ filePath: 'src/auth/magic-link.ts', changeType: 'added', additions: 1, deletions: 0, hunks: [] }],
+      ctx,
+    );
+    expect(req.status).not.toBe('not_applicable');
+  });
+
+  it('missing Confluence context preserves the limitation and invents no Confluence evidence', async () => {
+    const ctx: PrContext = {
+      ...samplePrContext,
+      confluenceDocuments: [],
+      limitations: [{
+        code: 'no-confluence-documents',
+        source: 'confluence',
+        severity: 'info',
+        message: 'No Confluence documents were found by the current retrieval strategy.',
+      }],
+    };
+    const result = await runAnalysis(ctx, [makeRequirement()], []);
+    expect(validateCanonical(result, ctx).ok).toBe(true);
+    expect(result.limitations).toContain('No Confluence documents were found by the current retrieval strategy.');
+    expect(result.findings.flatMap(f => f.evidence).some(e => e.type === 'confluence')).toBe(false);
+  });
+
+  it('empty Jira context returns an incomplete, canonically valid result with limitations', async () => {
+    const ctx: PrContext = {
+      ...samplePrContext,
+      pullRequest: { ...samplePrContext.pullRequest, description: undefined, linkedIssueKeys: [] },
+      jiraIssue: undefined,
+      jiraIssues: [],
+      confluenceDocuments: [],
+      issueKeyCandidates: [],
+      limitations: [{
+        code: 'no-linked-issue',
+        source: 'context',
+        severity: 'info',
+        message: 'No Jira issue key was found in the pull request metadata.',
+        action: 'select-issue',
+      }],
+    };
+    const result = await runAnalysis(ctx, [], []);
+    expect(validateCanonical(result, ctx).ok).toBe(true);
+    expect(result.status).toBe('incomplete');
+    expect(result.requirements).toEqual([]);
+    expect(result.limitations).toContain('No Jira issue key was found in the pull request metadata.');
+  });
+
+  it('uses Dev 1-supplied historicalBugs from PrContext as cited evidence', async () => {
+    const result = await runAnalysis(samplePrContext, [makeRequirement()], []);
+    expect(validateCanonical(result, samplePrContext).ok).toBe(true);
+    const finding = result.findings.find(f => f.id === 'f-historical-PRJ-999');
+    expect(finding).toBeDefined();
+    expect(finding!.evidence).toContainEqual(expect.objectContaining({ type: 'historicalBug', id: 'PRJ-999' }));
+    expect(finding!.sourceLinks).toContain('https://acme.atlassian.net/browse/PRJ-999');
+  });
+
+  it('explicit provider injection is used and failure degrades to heuristic findings', async () => {
+    const provider: AIProvider = {
+      capabilities: () => ({ available: true, name: 'failing' }),
+      invoke: vi.fn(async () => ({ ok: false, error: 'provider unavailable' }) as ProviderResponse),
+    };
+    const result = await runAnalysis(samplePrContext, [makeRequirement()], [], { provider });
+    expect(provider.invoke).toHaveBeenCalledTimes(2); // initial attempt + one bounded retry
+    expect(validateCanonical(result, samplePrContext).ok).toBe(true);
+    expect(result.findings.length).toBeGreaterThan(0);
+  });
+
+  it('prompt carries limitations, issue-key candidates, and truncation state as data', () => {
+    const ctx: PrContext = {
+      ...samplePrContext,
+      changedFilesTruncated: true,
+      issueKeyCandidates: [{ key: 'PRJ-404', sources: ['pr-title'], status: 'forbidden' }],
+      limitations: [{
+        code: 'issue-forbidden',
+        source: 'jira',
+        severity: 'warning',
+        message: 'Jira denied access to PRJ-404.',
+      }],
+    };
+    const prompt = buildAnalysisUserPrompt({
+      context: ctx,
+      requirements: [makeRequirement()],
+      changes: [],
+      historicalBugs: ctx.historicalBugs,
+      confluenceDocs: ctx.confluenceDocuments,
+    });
+    expect(prompt).toContain('CHANGED FILES TRUNCATED: Yes');
+    expect(prompt).toContain('PRJ-404: forbidden');
+    expect(prompt).toContain('Jira denied access to PRJ-404.');
+    expect(prompt).toContain('CONTEXT LIMITATIONS');
+  });
+});

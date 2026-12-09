@@ -236,8 +236,8 @@ function contextSourceIds(context: PrContext): Set<string> {
  *   unavailable/truncated; or there are no changes to compare against.
  *   This is the brief's account-lockout example: the login controller
  *   changed, yet lockout behaviour cannot be confirmed from the evidence.
- * - `potential_gap`: diff is complete, changes exist, and there is no
- *   path or diff evidence for this requirement at all.
+ * - `potential_gap`: diff and changed-file list are complete, changes
+ *   exist, and there is no path or diff evidence for this requirement.
  * - `not_applicable`: the requirement's sources are unrelated to this PR
  *   (none of its source IDs occur in the PR context) and nothing matched.
  *
@@ -256,7 +256,8 @@ export function assessRequirementStatuses(
     .toLowerCase();
   const corpus = `${diffTextLower}\n${hunkTextLower}`;
   const knownIds = contextSourceIds(context);
-  const diffUsable = context.diffAvailable && !context.diffTruncated;
+  const evidenceComplete =
+    context.diffAvailable && !context.diffTruncated && !context.changedFilesTruncated;
 
   return requirements.map((req) => {
     const keywords = requirementKeywords(req);
@@ -282,11 +283,13 @@ export function assessRequirementStatuses(
     } else if (req.sourceIds.length > 0 && !req.sourceIds.some((sid) => knownIds.has(sid))) {
       status = 'not_applicable';
       statusExplanation = 'None of this requirement\'s source IDs belong to this pull request\'s context.';
-    } else if (!diffUsable) {
+    } else if (!evidenceComplete) {
       status = 'needs_human_verification';
-      statusExplanation = context.diffAvailable
-        ? 'The diff is truncated, so absence of matching evidence is not proof of a gap.'
-        : 'No diff was retrieved, so this requirement cannot be verified from the available context.';
+      statusExplanation = !context.diffAvailable
+        ? 'No diff was retrieved, so this requirement cannot be verified from the available context.'
+        : context.diffTruncated
+          ? 'The diff is truncated, so absence of matching evidence is not proof of a gap.'
+          : 'The changed-file list is truncated, so the available evidence does not establish whether this requirement is implemented elsewhere.';
     } else if (changes.length === 0) {
       status = 'needs_human_verification';
       statusExplanation = 'The pull request contains no code changes to compare against this requirement.';
@@ -295,7 +298,7 @@ export function assessRequirementStatuses(
       statusExplanation = 'The requirement text has no distinctive terms to match against the changes.';
     } else {
       status = 'potential_gap';
-      statusExplanation = 'The diff is complete and no changed file or diff hunk matches this requirement; implementation may exist under different terminology or outside the changed files.';
+      statusExplanation = 'The available diff and changed-file evidence are complete, and no changed file or diff hunk matches this requirement; implementation may exist under different terminology or outside the changed files.';
     }
 
     return { ...req, verified, status, statusExplanation };

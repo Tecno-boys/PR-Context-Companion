@@ -234,10 +234,13 @@ export function sanitizeFindings(
       continue;
     }
 
-    // Absence claims are forbidden when the diff is unavailable/truncated
-    // (mirrors the canonical gate in src/analysis/validate.ts).
-    if (finding.category === 'missing-implementation' && (!context.diffAvailable || context.diffTruncated)) {
-      limitations.push(`Finding '${finding.title}' omitted: a missing-implementation claim is not allowed when the diff is unavailable or truncated.`);
+    // Absence claims are forbidden when evidence is incomplete (mirrors
+    // the canonical gate in src/analysis/validate.ts).
+    if (
+      finding.category === 'missing-implementation' &&
+      (!context.diffAvailable || context.diffTruncated || context.changedFilesTruncated)
+    ) {
+      limitations.push(`Finding '${finding.title}' omitted: a missing-implementation claim is not allowed when the diff is unavailable/truncated or the changed-file list is truncated.`);
       continue;
     }
 
@@ -276,7 +279,8 @@ Evidence rules (non-negotiable):
 - Base every finding strictly on the provided context: PR diff, Jira issue, Confluence docs, historical bugs.
 - Every finding must cite at least one EvidenceReference that traces back to an ID, file path, or document present in the input context.
 - Never invent evidence, file paths, issue keys, line numbers, or document IDs.
-- If the diff is unavailable, truncated, binary, or ambiguous, say so in limitations; do not claim a requirement is missing.
+- If the diff is unavailable, truncated, binary, or ambiguous, or the changed-file list is truncated, say so in limitations; do not claim a requirement is missing.
+- Context limitations and issue-key candidate statuses in the user prompt are evidence about retrieval state. Unchecked, forbidden, errored, or not-found candidates are not retrieved requirements; never invent issues for them.
 - A missing Jira/Confluence result is not proof that no requirement exists.
 - Be conservative: prefer low confidence when evidence is indirect.
 - sourceLinks must contain only exact URLs copied from the provided context (PR, Jira, Confluence, or historical-bug URLs above), or be empty. File paths belong in evidence ids, never in sourceLinks.
@@ -319,6 +323,17 @@ ${changes.length === 0 ? '(none)' : changes.map(c => `- ${c.filePath}: ${c.chang
 `);
 
   lines.push(`DIFF AVAILABLE: ${context.diffAvailable ? 'Yes' : 'No'}${context.diffTruncated ? ' (TRUNCATED - treat as partial; do not claim requirements are missing)' : ''}`);
+  lines.push(`CHANGED FILES TRUNCATED: ${context.changedFilesTruncated ? 'Yes (treat the changed-file list as partial; do not claim requirements are missing)' : 'No'}`);
+
+  if (context.issueKeyCandidates.length > 0) {
+    lines.push(`\nISSUE KEY CANDIDATES (retrieval state, not requirements):
+${context.issueKeyCandidates.map((c) => `- ${c.key}: ${c.status} (found in ${c.sources.join(', ')})`).join('\n')}`);
+  }
+
+  if (context.limitations.length > 0) {
+    lines.push(`\nCONTEXT LIMITATIONS (retrieval gaps to preserve in your limitations):
+${context.limitations.map((l) => `- [${l.source}/${l.code}/${l.severity}] ${l.message}`).join('\n')}`);
+  }
 
   if (context.diffText) {
     const maxDiffChars = 30_000;
@@ -335,7 +350,7 @@ ${context.jiraIssues.map((i) => `- ${i.key}: ${i.summary} (${i.status}${i.status
 
   if (historicalBugs.length > 0) {
     lines.push(`\nHISTORICAL BUGS (${historicalBugs.length}):
-${historicalBugs.map(b => `- ${b.key}: ${b.title} (${b.status}, severity: ${b.severity?.name ?? 'unknown'})${b.url ? ` ${b.url}` : ''}`).join('\n')}`);
+${historicalBugs.map(b => `- ${b.key}: ${b.title} (${b.status}, severity: ${b.severity?.name ?? 'unknown'}${b.similarity !== undefined ? `, similarity: ${b.similarity.toFixed(2)}` : ''}${b.matchReasons?.length ? `, match reasons: ${b.matchReasons.join('; ')}` : ''})${b.url ? ` ${b.url}` : ''}`).join('\n')}`);
   }
 
   if (confluenceDocs.length > 0) {
@@ -359,7 +374,7 @@ OUTPUT FORMAT (JSON only):
   "summary": "string",
   "limitations": ["string"],
   "requirements": [
-    { "id": "req-1", "text": "string", "source": "string", "sourceIds": [], "acceptanceCriteria": [], "verified": false }
+    { "id": "req-1", "text": "string", "source": "string", "sourceIds": [], "acceptanceCriteria": [], "verified": false, "status": "supported_by_change" | "potential_gap" | "needs_human_verification" | "not_applicable", "statusExplanation": "string" }
   ],
   "findings": [
     {

@@ -214,7 +214,10 @@ export function createResolverService(config: ServiceConfig) {
       guard(async () => {
         const context = await loadContext(ctx, payload);
         const requirements = context.jiraIssues.flatMap(requirementsFromIssue);
-        // Developer 2 replaces this call with the real analysis pipeline.
+        // Developer 2 analysis pipeline: requirement extraction inputs are
+        // supplied here; runAnalysis derives changes from PrContext, assesses
+        // requirement coverage, classifies risks, sanitizes findings, and
+        // returns a candidate for the canonical re-validation below.
         const raw = await runAnalysis(context, requirements, []);
         const validation = validateAnalysisResult(raw, context);
         if (!validation.ok) {

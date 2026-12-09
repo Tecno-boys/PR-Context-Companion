@@ -66,8 +66,9 @@ export class HeuristicRiskClassifier implements RiskClassifier {
     // Absence claims are only allowed with a complete diff (mirrors the
     // canonical gate). Keyword/path non-matches are indirect evidence, so
     // confidence stays medium and the finding is phrased as a question.
-    const diffUsable = context.diffAvailable && !context.diffTruncated;
-    if (diffUsable) {
+    const evidenceComplete =
+      context.diffAvailable && !context.diffTruncated && !context.changedFilesTruncated;
+    if (evidenceComplete) {
       for (const req of requirements) {
         // Status-aware path (runAnalysis/analyzeRequirements populate it):
         // supported/not-applicable need no finding; potential_gap falls
@@ -153,14 +154,21 @@ export class HeuristicRiskClassifier implements RiskClassifier {
       }
     }
 
-    // 3. Historical bug false positives
-    const relatedBugs = matchHistoricalBugs({
+    // 3. Historical bug false positives.
+    // Developer 1 already ranks historical bugs during context retrieval and
+    // supplies them on PrContext; consume those first, then union any
+    // additional matches recomputed from Jira issues (deduplicated by key).
+    const matchedBugs = matchHistoricalBugs({
       pullRequest: context.pullRequest,
       changes,
       jiraIssues: context.jiraIssues,
       requirements,
       maxResults: 5,
     });
+    const relatedBugs = [
+      ...context.historicalBugs,
+      ...matchedBugs.filter((b) => !context.historicalBugs.some((c) => c.key === b.key)),
+    ];
     for (const bug of relatedBugs) {
       if (bug.status === 'CLOSED') {
         findings.push(
@@ -301,9 +309,12 @@ export class AIRiskClassifier implements RiskClassifier {
     const knownIds = collectKnownIds(context, requirements, changes);
     const verifiedFindings: RiskFinding[] = [];
     for (const finding of result.findings) {
-      if (finding.category === 'missing-implementation' && (!context.diffAvailable || context.diffTruncated)) {
+      if (
+        finding.category === 'missing-implementation' &&
+        (!context.diffAvailable || context.diffTruncated || context.changedFilesTruncated)
+      ) {
         result.limitations.push(
-          `Finding '${finding.title}' omitted: a missing-implementation claim is not allowed when the diff is unavailable or truncated.`,
+          `Finding '${finding.title}' omitted: a missing-implementation claim is not allowed when the diff is unavailable/truncated or the changed-file list is truncated.`,
         );
         continue;
       }
