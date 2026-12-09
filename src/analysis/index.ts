@@ -18,7 +18,7 @@ import type { PrContext, Requirement, AnalysisResult, Severity } from '../shared
 import type { CodeChange } from './diff-analysis';
 import {
   extractRequirementsFromContext,
-  verifyRequirementsAgainstChanges,
+  assessRequirementStatuses,
   deriveChanges,
 } from './requirement-extraction';
 import { AIRiskClassifier } from './risk-classification';
@@ -60,17 +60,9 @@ export async function runAnalysis(
   // 2. Changes: caller-supplied wins; otherwise derive from the context.
   const effectiveChanges = changes.length > 0 ? changes : deriveChanges(context);
 
-  // 3. Verify requirements against changed files.
+  // 3. Assess requirement coverage against changed files/diff.
   const verifiedRequirements = boundRequirements(
-    verifyRequirementsAgainstChanges(
-      baseRequirements,
-      effectiveChanges.map((c) => ({
-        path: c.filePath,
-        additions: c.additions,
-        deletions: c.deletions,
-        status: (c.changeType === 'added' ? 'A' : c.changeType === 'deleted' ? 'D' : c.changeType === 'renamed' ? 'R' : 'M') as 'A' | 'M' | 'D' | 'R',
-      })),
-    ),
+    assessRequirementStatuses(baseRequirements, effectiveChanges, context),
   );
 
   // 4. Classify risks (AI provider when configured, heuristic fallback).

@@ -143,7 +143,11 @@ export function matchHistoricalBugs(params: {
     changes,
   );
 
-  return ranked.slice(0, maxResults).map(r => r.item);
+  return ranked.slice(0, maxResults).map(r => ({
+    ...r.item,
+    similarity: Math.max(0, Math.min(1, r.score)),
+    matchReasons: r.reasons.length > 0 ? r.reasons : ['keyword-match'],
+  }));
 }
 
 /** Compute a similarity score between two bugs (for deduplication/clustering). */

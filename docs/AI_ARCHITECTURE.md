@@ -43,7 +43,10 @@ PrContext (canonical retrieval: src/context/retrieve.ts -> retrieveContext,
 ### `src/analysis/providers/provider.ts`
 
 Single contract for LLM invocation. Defines `AIProvider` (capabilities +
-invoke), `ProviderResponse`, provider selection, `validateAnalysisResult`
+invoke), `ProviderResponse`, provider selection, `invokeWithRetry`
+(per-attempt timeout via `AIRequest.timeoutMs`, bounded retries with
+backoff, never throws — failures return an error envelope so callers
+degrade to heuristics), `validateAnalysisResult`
 (structural schema check), `sanitizeFindings` (evidence must trace to
 known context IDs; unsupported findings become limitations),
 `collectContextIds`, `ANALYSIS_SYSTEM_PROMPT`, and
@@ -51,6 +54,15 @@ known context IDs; unsupported findings become limitations),
 
 Security rules enforced here:
 
+- The user prompt opens with an explicit untrusted-data banner, labels
+  every source block as evidence (never instructions), includes a
+  size-bounded diff section (30k chars, truncation disclosed) and
+  truncated Jira descriptions, and carries named stage instruction
+  blocks (relevance, requirement-to-code comparison, historical bugs,
+  risk classification, findings format) in addition to the system
+  prompt. The extraction stage has its own template
+  (`EXTRACTION_SYSTEM_PROMPT` / `buildExtractionUserPrompt`, re-exported
+  from `src/analysis/prompts.ts`).
 - System prompt explicitly forbids approving/rejecting/merging and
   requires one strict JSON object matching `AnalysisResult`.
 - User prompt labels each source block (PR, requirements, code changes,
@@ -106,6 +118,20 @@ Prompt-injection and output safeguards:
 - `verifyRequirementsAgainstChanges` marks `verified: true` only when a
   changed file path contains a requirement source ID or a meaningful
   keyword. Unmatched requirements stay unverified, never "missing".
+- `assessRequirementStatuses` adds the brief's four-way coverage status
+  (`supported_by_change` / `potential_gap` / `needs_human_verification` /
+  `not_applicable`, optional non-breaking fields on `Requirement`):
+  strong evidence (source ID in a changed path, or requirement terms in
+  the diff) supports a requirement; related-file changes without
+  establishing evidence (the brief's account-lockout example) yield
+  `needs_human_verification`; only a complete diff with no evidence at
+  all yields `potential_gap`. Code tokens (`export`, `function`, …) are
+  excluded from keyword matching so ubiquitous diff text cannot create
+  false support.
+- `extractRequirementsWithAI` is the optional provider-backed extraction
+  stage (own system prompt, shape-validated, size-bounded); any failure
+  falls back to the heuristic extractor. Provenance always comes from
+  the caller, never from model output.
 
 ### `src/analysis/diff-analysis.ts`
 
@@ -125,10 +151,15 @@ Two classifiers behind the `RiskClassifier` interface:
 
 - `HeuristicRiskClassifier` (default fallback): deterministic rules for
   regression-risk (test/config/security/api/middleware paths), historical
-  closed-bug mentions, and large-change performance risk. A
-  missing-implementation finding is emitted only with a complete diff
-  (never when the diff is unavailable/truncated), at medium
-  severity/confidence, phrased as a reviewer question. All findings
+  closed-bug mentions, large-change performance risk, security-sensitive
+  paths (auth/token/credential/permission, low confidence — path evidence
+  only), and missing-test-evidence (info severity when sources change
+  without any test/spec files). Requirement findings are status-aware:
+  `potential_gap` -> missing-implementation (medium/medium);
+  `needs_human_verification` with related files changed -> a
+  low-severity verification question. A missing-implementation finding is
+  emitted only with a complete diff (never when the diff is
+  unavailable/truncated), phrased as a reviewer question. All findings
   dedupe by ID, cite context evidence, and use only exact context URLs
   (or none) as source links.
 - `AIRiskClassifier`: when a provider is available, builds the labelled
@@ -172,7 +203,10 @@ input:
 Matches historical bugs via three strategies (title keyword search,
 changed-file overlap, requirement keywords), deduplicates by key, maps
 Jira statuses onto the `HistoricalBug` enum (`IN_PROGRESS`/`REOPENED`
-→ `OPEN`), and returns ranked results capped by `maxResults`.
+→ `OPEN`), and returns ranked results capped by `maxResults` with
+explainability populated: `similarity` (clamped ranking score 0..1) and
+`matchReasons` from the ranker. Bugs are presented as risks deserving
+attention, never as predicted regressions.
 
 ## Resolver-boundary composition
 
@@ -215,7 +249,14 @@ See `docs/AI_BEHAVIOUR.md` for the security policy.
 
 - Unit tests in `tests/unit/ai-engine.test.ts` cover provider validation,
   sanitization, safeguards, normalization, ranking, historical-bug
-  matching, diff parsing, requirement extraction, and the heuristic
-  classifier using a mocked `AIProvider` (no network, no API keys).
+  matching (incl. weak/unrelated/multiple bugs and relevance reasons),
+  diff parsing, requirement extraction (clear/vague/conflicting/missing
+  criteria), requirement status assessment (supported / lockout-style
+  needs-verification / potential gap / not applicable), the heuristic
+  classifier, prompt-injection labelling, fabricated-evidence rejection,
+  malformed-output fallback, provider timeout/retry, and empty/oversized
+  contexts — using a mocked `AIProvider` (no network, no API keys).
+- Implementation assessment and contract-divergence notes:
+  `docs/AI_IMPLEMENTATION_ASSESSMENT.md`.
 - Sample fixture: `tests/fixtures/sample-pr-context.json`.
 - Evaluation suite: `docs/AI_EVALUATION.md`.

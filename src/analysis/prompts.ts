@@ -7,7 +7,9 @@
  */
 import {
   ANALYSIS_SYSTEM_PROMPT,
+  EXTRACTION_SYSTEM_PROMPT,
   buildAnalysisUserPrompt,
+  buildExtractionUserPrompt,
 } from './providers/provider';
 import type { PrContext, Requirement } from '../shared/types';
 import type { CodeChange } from './diff-analysis';
@@ -30,4 +32,9 @@ export function buildUserPrompt(
   });
 }
 
-export { ANALYSIS_SYSTEM_PROMPT, buildAnalysisUserPrompt };
+export {
+  ANALYSIS_SYSTEM_PROMPT,
+  EXTRACTION_SYSTEM_PROMPT,
+  buildAnalysisUserPrompt,
+  buildExtractionUserPrompt,
+};

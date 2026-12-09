@@ -5,10 +5,16 @@
  * the code changes in the PR diff. All extraction is conservative: absence
  * of evidence is recorded as unverified, never as "missing".
  */
-import type { PrContext, Requirement, RiskFinding } from '../shared/types';
+import type { PrContext, Requirement, RequirementStatus, RiskFinding } from '../shared/types';
 import type { CodeChange } from './diff-analysis';
 import { parseDiff } from './diff-analysis';
 import { HeuristicRiskClassifier } from './risk-classification';
+import {
+  EXTRACTION_SYSTEM_PROMPT,
+  buildExtractionUserPrompt,
+  invokeWithRetry,
+} from './providers/provider';
+import type { AIProvider } from './providers/provider';
 import {
   extractRequirementsFromJira,
   extractRequirementsFromConfluence,
@@ -193,6 +199,109 @@ export function verifyRequirementsAgainstChanges(
   });
 }
 
+/** Significant keywords of a requirement (text + acceptance criteria). */
+const CODE_STOPWORDS = new Set([
+  'export', 'import', 'return', 'function', 'const', 'class', 'public',
+  'private', 'static', 'void', 'null', 'true', 'false', 'string', 'number',
+  'boolean', 'async', 'await', 'throw', 'throws', 'types', 'interface',
+]);
+
+function requirementKeywords(req: Requirement): string[] {
+  const text = `${req.text} ${req.acceptanceCriteria.join(' ')}`.toLowerCase();
+  return text.match(/\b\w{4,}\b/g)?.filter((k) => !STOPWORDS.has(k) && !CODE_STOPWORDS.has(k)) ?? [];
+}
+
+/** Source IDs known to belong to this PR's context (for not_applicable). */
+function contextSourceIds(context: PrContext): Set<string> {
+  const ids = new Set<string>();
+  ids.add(context.pullRequest.key);
+  ids.add(context.pullRequest.id);
+  for (const k of context.pullRequest.linkedIssueKeys ?? []) ids.add(k);
+  for (const issue of context.jiraIssues) {
+    ids.add(issue.key);
+    ids.add(issue.id);
+  }
+  for (const c of context.issueKeyCandidates) ids.add(c.key);
+  return ids;
+}
+
+/**
+ * Assess each requirement's coverage status against the code changes.
+ *
+ * Conservative by design (see docs/AI_BEHAVIOUR.md):
+ * - `supported_by_change`: a source ID appears in a changed path, or
+ *   requirement terms appear in the diff content. Strong evidence only.
+ * - `needs_human_verification`: related files changed (keyword path hit)
+ *   but the diff does not establish implementation; or the diff is
+ *   unavailable/truncated; or there are no changes to compare against.
+ *   This is the brief's account-lockout example: the login controller
+ *   changed, yet lockout behaviour cannot be confirmed from the evidence.
+ * - `potential_gap`: diff is complete, changes exist, and there is no
+ *   path or diff evidence for this requirement at all.
+ * - `not_applicable`: the requirement's sources are unrelated to this PR
+ *   (none of its source IDs occur in the PR context) and nothing matched.
+ *
+ * `verified` keeps its legacy meaning (any path/diff evidence) for
+ * backwards compatibility with existing consumers/tests.
+ */
+export function assessRequirementStatuses(
+  requirements: Requirement[],
+  changes: CodeChange[],
+  context: PrContext,
+): Requirement[] {
+  const diffTextLower = (context.diffText ?? '').toLowerCase();
+  const hunkTextLower = changes
+    .flatMap((c) => c.hunks.flatMap((h) => h.lines.map((l) => l.content)))
+    .join('\n')
+    .toLowerCase();
+  const corpus = `${diffTextLower}\n${hunkTextLower}`;
+  const knownIds = contextSourceIds(context);
+  const diffUsable = context.diffAvailable && !context.diffTruncated;
+
+  return requirements.map((req) => {
+    const keywords = requirementKeywords(req);
+    const sourceHitPath = changes.find((c) =>
+      req.sourceIds.some((sid) => sid && c.filePath.toLowerCase().includes(sid.toLowerCase())),
+    );
+    const keywordPathHit = changes.find((c) =>
+      keywords.some((k) => c.filePath.toLowerCase().includes(k)),
+    );
+    const diffHit = corpus.length > 0 && keywords.some((k) => corpus.includes(k));
+    const verified = Boolean(sourceHitPath || keywordPathHit || diffHit);
+
+    let status: RequirementStatus;
+    let statusExplanation: string;
+    if (sourceHitPath || diffHit) {
+      status = 'supported_by_change';
+      statusExplanation = sourceHitPath
+        ? `Changed file ${sourceHitPath.filePath} references requirement source ${req.sourceIds.find((sid) => sourceHitPath.filePath.toLowerCase().includes(sid.toLowerCase()))}.`
+        : 'Requirement terms appear in the available diff content.';
+    } else if (keywordPathHit) {
+      status = 'needs_human_verification';
+      statusExplanation = `Related file ${keywordPathHit.filePath} changed, but the available evidence does not establish that this requirement is implemented.`;
+    } else if (req.sourceIds.length > 0 && !req.sourceIds.some((sid) => knownIds.has(sid))) {
+      status = 'not_applicable';
+      statusExplanation = 'None of this requirement\'s source IDs belong to this pull request\'s context.';
+    } else if (!diffUsable) {
+      status = 'needs_human_verification';
+      statusExplanation = context.diffAvailable
+        ? 'The diff is truncated, so absence of matching evidence is not proof of a gap.'
+        : 'No diff was retrieved, so this requirement cannot be verified from the available context.';
+    } else if (changes.length === 0) {
+      status = 'needs_human_verification';
+      statusExplanation = 'The pull request contains no code changes to compare against this requirement.';
+    } else if (keywords.length === 0) {
+      status = 'needs_human_verification';
+      statusExplanation = 'The requirement text has no distinctive terms to match against the changes.';
+    } else {
+      status = 'potential_gap';
+      statusExplanation = 'The diff is complete and no changed file or diff hunk matches this requirement; implementation may exist under different terminology or outside the changed files.';
+    }
+
+    return { ...req, verified, status, statusExplanation };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Requirement analysis (matched / unverified / findings)
 // ---------------------------------------------------------------------------
@@ -223,10 +332,10 @@ export function deriveChanges(context: PrContext): CodeChange[] {
 /**
  * Analyze requirements against the PR's code changes.
  *
- * - `matchedRequirements`: requirements with evidence in the changed files.
- * - `missingRequirements`: only populated when the diff is available and
- *   not truncated; otherwise unverified requirements are NOT reported as
- *   missing (absence of evidence is not evidence of absence).
+ * - `matchedRequirements`: requirements assessed `supported_by_change`.
+ * - `missingRequirements`: only `potential_gap` requirements (complete
+ *   diff, no evidence). `needs_human_verification` requirements are NOT
+ *   reported as missing (absence of evidence is not evidence of absence).
  * - `findings`: deterministic heuristic findings that cite context evidence.
  */
 export async function analyzeRequirements(
@@ -239,23 +348,72 @@ export async function analyzeRequirements(
   findings: RiskFinding[];
 }> {
   const effectiveChanges = changes && changes.length > 0 ? changes : deriveChanges(context);
-  const verified = verifyRequirementsAgainstChanges(
-    requirements,
-    effectiveChanges.map((c) => ({
-      path: c.filePath,
-      additions: c.additions,
-      deletions: c.deletions,
-      status: (c.changeType === 'added' ? 'A' : c.changeType === 'deleted' ? 'D' : c.changeType === 'renamed' ? 'R' : 'M') as 'A' | 'M' | 'D' | 'R',
-    })),
-  );
+  const assessed = assessRequirementStatuses(requirements, effectiveChanges, context);
 
-  const diffUsable = context.diffAvailable && !context.diffTruncated;
   const classifier = new HeuristicRiskClassifier();
-  const findings = classifier.classify(context, verified, effectiveChanges);
+  const findings = classifier.classify(context, assessed, effectiveChanges);
 
   return {
-    matchedRequirements: verified.filter((r) => r.verified),
-    missingRequirements: diffUsable ? verified.filter((r) => !r.verified) : [],
+    matchedRequirements: assessed.filter((r) => r.status === 'supported_by_change'),
+    // Only true potential gaps count as missing; needs_human_verification
+    // and not_applicable requirements are never reported as missing.
+    missingRequirements: assessed.filter((r) => r.status === 'potential_gap'),
     findings,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Optional provider-backed extraction (heuristic remains the default)
+// ---------------------------------------------------------------------------
+
+/**
+ * Extract requirements with a model when a provider is configured.
+ * Any failure — provider error, timeout, malformed output — falls back
+ * to the deterministic heuristic extractor, and every returned item is
+ * shape-validated and size-bounded before use. Model output never
+ * introduces new source IDs: provenance always comes from the caller.
+ */
+export async function extractRequirementsWithAI(
+  text: string,
+  source: string,
+  sourceIds: string[],
+  provider: AIProvider,
+): Promise<Requirement[]> {
+  const fallback = (): Requirement[] => extractRequirements(text, source, sourceIds);
+  if (!text || !text.trim()) return [];
+
+  const response = await invokeWithRetry(
+    provider,
+    {
+      system: EXTRACTION_SYSTEM_PROMPT,
+      user: buildExtractionUserPrompt(text, source),
+      temperature: 0,
+      timeoutMs: 10_000,
+    },
+    { maxRetries: 0 },
+  );
+  if (!response.ok || response.output === undefined) return fallback();
+
+  const raw = response.output as { requirements?: unknown };
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.requirements)) return fallback();
+
+  const requirements: Requirement[] = [];
+  for (const item of raw.requirements.slice(0, 50)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.text !== 'string' || !rec.text.trim()) continue;
+    const criteria = Array.isArray(rec.acceptanceCriteria)
+      ? rec.acceptanceCriteria.filter((c): c is string => typeof c === 'string').map((c) => c.slice(0, 1000))
+      : [];
+    requirements.push({
+      id: `req-${requirements.length + 1}`,
+      text: rec.text.trim().slice(0, 2000),
+      source,
+      sourceIds: [...sourceIds],
+      acceptanceCriteria: criteria,
+      verified: false,
+    });
+  }
+
+  return requirements.length > 0 ? requirements : fallback();
 }
