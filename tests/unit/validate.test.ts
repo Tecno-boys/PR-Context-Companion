@@ -75,12 +75,30 @@ describe('validateAnalysisResult', () => {
     expect(text).toMatch(/URL that is not in the retrieved context/);
   });
 
+  it('accepts valid optional requirement statuses and explanations', () => {
+    const r = result();
+    r.requirements[0].status = 'needs_human_verification';
+    r.requirements[0].statusExplanation = 'Related files changed, but the diff does not establish coverage.';
+    expect(issuesFor(r, context())).toEqual([]);
+  });
+
+  it('rejects invalid optional requirement statuses and empty explanations', () => {
+    const badStatus = result();
+    badStatus.requirements[0].status = 'definitely-done' as never;
+    expect(issuesFor(badStatus, context()).join('\n')).toMatch(/requirements\[0\]\.status/);
+
+    const badExplanation = result();
+    badExplanation.requirements[0].statusExplanation = '   ';
+    expect(issuesFor(badExplanation, context()).join('\n')).toMatch(/statusExplanation/);
+  });
+
   it('rejects absence claims and diff citations when the diff is unavailable or truncated', () => {
     const r = result();
     r.findings[0].category = 'missing-implementation';
     expect(issuesFor(r, context({ diffAvailable: false })).join('\n')).toMatch(/missing-implementation/);
     expect(issuesFor(r, context({ diffAvailable: false })).join('\n')).toMatch(/no diff was retrieved/);
     expect(issuesFor(r, context({ diffTruncated: true })).join('\n')).toMatch(/missing-implementation/);
+    expect(issuesFor(r, context({ changedFilesTruncated: true })).join('\n')).toMatch(/missing-implementation/);
     expect(issuesFor(r, context())).toEqual([]);
   });
 

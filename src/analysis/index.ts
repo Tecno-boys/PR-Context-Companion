@@ -45,12 +45,20 @@ function boundRequirements(requirements: Requirement[]): Requirement[] {
   }));
 }
 
+/** Optional dependency injection for the live model provider. The Forge
+ * resolver does not pass one today; production wiring belongs in the
+ * Forge backend (see docs/AI_INTEGRATION_HANDOFF.md), never in the UI. */
+export interface RunAnalysisOptions {
+  provider?: AIProvider | null;
+}
+
 /** Run full analysis with provider fallback. Never throws for analysis
  * reasons: malformed candidate findings are omitted with a limitation. */
 export async function runAnalysis(
   context: PrContext,
   requirements: Requirement[],
   changes: CodeChange[],
+  options: RunAnalysisOptions = {},
 ): Promise<AnalysisResult> {
   // 1. Requirements: caller-supplied wins; otherwise extract from context.
   const baseRequirements = requirements.length > 0
@@ -66,7 +74,11 @@ export async function runAnalysis(
   );
 
   // 4. Classify risks (AI provider when configured, heuristic fallback).
-  const provider = ((globalThis as Record<string, unknown>)['aiProvider'] as AIProvider | undefined) ?? null;
+  // Explicit injection wins; the legacy globalThis seam remains only as a
+  // backwards-compatible fallback for existing test/host wiring.
+  const provider = options.provider
+    ?? ((globalThis as Record<string, unknown>)['aiProvider'] as AIProvider | undefined)
+    ?? null;
   const classifier = new AIRiskClassifier(provider);
   const findings = await classifier.classify(context, verifiedRequirements, effectiveChanges);
 

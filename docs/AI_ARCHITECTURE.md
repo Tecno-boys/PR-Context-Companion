@@ -239,11 +239,14 @@ Every run returns an `AnalysisResult`:
 
 ## Configuration
 
-No live provider is wired in this foundation. Developer 2 selects a
-provider (e.g., a Forge-proxied model endpoint) and injects it via
-`AIRiskClassifier` / `selectProvider`. Secrets must live in Forge
+No live provider is wired yet. The selected provider (a Forge-egress model
+endpoint chosen by the team) must be implemented server-side behind
+`AIProvider` and injected via `runAnalysis(..., { provider })` /
+`AIRiskClassifier` / `selectProvider`. Secrets must live in encrypted Forge
 variables only — never in `manifest.yml`, Custom UI, or `VITE_*` values.
-See `docs/AI_BEHAVIOUR.md` for the security policy.
+Exact variables and the required egress change are specified in
+`docs/AI_INTEGRATION_HANDOFF.md` §5. See `docs/AI_BEHAVIOUR.md` for the
+security policy.
 
 ## Testing
 
