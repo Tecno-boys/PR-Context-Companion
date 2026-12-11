@@ -5,7 +5,7 @@
 - A Forge manifest for a Bitbucket pull-request sidebar card.
 - React Custom UI shell and a resolver that exposes only card extension metadata.
 - Typed integration/analysis contracts, unit tests, and CI.
-- No live Bitbucket REST retrieval, Jira, Confluence, historical-bug matching, or AI findings yet.
+- Bitbucket, Jira, Confluence retrieval adapters, issue-key discovery, context normalization, historical-bug matching, and the AI analysis engine are implemented and tested against fakes; live tenant verification is pending (see docs/INTEGRATIONS.md checklist).
 
 This document must be updated before submission so it only describes features that are genuinely deployed.
 
@@ -44,8 +44,8 @@ Follow the Forge CLI's interactive Bitbucket workspace prompts. `forge register`
 
 - The all-zero app ARI in a fresh clone must be replaced through Forge registration.
 - Forge uses supported Node 22/24; Node 26 is not supported by the installed CLI.
-- Jira and Confluence adapters are not connected until the documented cross-product feasibility spike is complete.
-- The interface is a foundation shell. It does not claim retrieved context or model findings.
+- The Atlassian retrieval adapters (Bitbucket, Jira, Confluence), historical-bug matching, and AI analysis engine are implemented and tested against fakes; live tenant verification is pending (see docs/INTEGRATIONS.md checklist).
+- The interface shell is a foundation; live retrieval and model findings require Forge deployment and workspace installation.
 
 ## Troubleshooting
 
