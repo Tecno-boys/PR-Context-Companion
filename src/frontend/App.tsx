@@ -1,54 +1,148 @@
-import { useEffect, useState } from 'react';
-import { invoke, view } from '@forge/bridge';
-import type { AppBootstrap } from '../shared/types';
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  AnalysisResult,
+  AtlassianConnectionStatus,
+  JiraIssueSuggestion,
+  PrContext,
+  ResolverError,
+} from '../shared/types';
+import { isValidIssueKey } from '../integrations/jira/normalize';
+import {
+  fetchAnalysis,
+  fetchAtlassianStatus,
+  fetchBootstrap,
+  fetchContext,
+  fetchIssueSuggestions,
+  type DataMode,
+} from './api';
+import { AnalysisPanel, type AnalysisState } from './components/AnalysisPanel';
+import { ChangedFilesPanel } from './components/ChangedFilesPanel';
+import { ConnectionBanner } from './components/ConnectionBanner';
+import { ConfluencePanel } from './components/ConfluencePanel';
+import { FindingsPanel } from './components/FindingsPanel';
+import { HistoricalBugsPanel } from './components/HistoricalBugsPanel';
+import { LimitationsPanel } from './components/LimitationsPanel';
+import { LinkedIssuesPanel } from './components/LinkedIssuesPanel';
+import { PrHeader } from './components/PrHeader';
+import { RequirementsPanel } from './components/RequirementsPanel';
 
-export interface AppProps {
-  defaultPullRequestId?: string;
-}
+const MAX_MANUAL_KEYS = 5;
 
-type ForgeContext = {
-  extension?: {
-    repository?: { uuid?: string };
-    pullRequest?: { id?: number | string };
-  };
+const FALLBACK_LOAD_ERROR: ResolverError = {
+  code: 'unavailable',
+  message: 'The companion could not load this pull request context.',
+  retryable: true,
 };
 
-const App = ({ defaultPullRequestId }: AppProps) => {
-  const [bootstrap, setBootstrap] = useState<AppBootstrap | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+type Phase = 'loading' | 'ready' | 'error';
 
-  useEffect(() => {
-    let active = true;
+const SECTION_LINKS = [
+  { href: '#pr-heading', label: 'PR' },
+  { href: '#analysis-heading', label: 'Analysis' },
+  { href: '#findings-heading', label: 'Findings' },
+  { href: '#issues-heading', label: 'Context' },
+  { href: '#files-heading', label: 'Files' },
+] as const;
 
-    async function loadForgeContext() {
-      try {
-        const productContext = await view.getContext() as ForgeContext;
-        const invocation = await invoke<AppBootstrap>('getBootstrap');
-        const resolverBootstrap = 'body' in invocation ? invocation.body : invocation;
+const App = () => {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [mode, setMode] = useState<DataMode | null>(null);
+  const [context, setContext] = useState<PrContext | null>(null);
+  const [connection, setConnection] = useState<AtlassianConnectionStatus | null>(null);
+  const [loadError, setLoadError] = useState<ResolverError | null>(null);
+  const [manualKeys, setManualKeys] = useState<string[]>([]);
+  const [siteId, setSiteId] = useState<string | undefined>(undefined);
+  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [analysisState, setAnalysisState] = useState<AnalysisState>('idle');
+  const [analysisError, setAnalysisError] = useState<ResolverError | null>(null);
 
-        if (!active) return;
-        setBootstrap({
-          ...resolverBootstrap,
-          extension: {
-            repositoryUuid: resolverBootstrap.extension.repositoryUuid
-              ?? productContext.extension?.repository?.uuid,
-            pullRequestId: resolverBootstrap.extension.pullRequestId
-              ?? (productContext.extension?.pullRequest?.id === undefined
-                ? undefined
-                : String(productContext.extension.pullRequest.id)),
-          },
-        });
-      } catch (error) {
-        if (!active) return;
-        setLoadError(error instanceof Error ? error.message : 'Forge context is unavailable outside Bitbucket.');
+  const load = useCallback(async (keys: string[], selectedSite?: string) => {
+    setPhase('loading');
+    setLoadError(null);
+    setAnalysis(null);
+    setAnalysisState('idle');
+    setAnalysisError(null);
+
+    try {
+      const bootstrap = await fetchBootstrap();
+      setMode(bootstrap.mode);
+
+      const [contextServing, statusServing] = await Promise.all([
+        fetchContext({ manualIssueKeys: keys, siteId: selectedSite }),
+        fetchAtlassianStatus(selectedSite),
+      ]);
+      setMode(contextServing.mode);
+
+      if (!contextServing.result.ok) {
+        setContext(null);
+        setLoadError(contextServing.result.error);
+        setPhase('error');
+        return;
       }
-    }
 
-    void loadForgeContext();
-    return () => { active = false; };
+      setContext(contextServing.result.data);
+      setConnection(statusServing.result.ok ? statusServing.result.data : null);
+      setPhase('ready');
+    } catch {
+      setLoadError(FALLBACK_LOAD_ERROR);
+      setPhase('error');
+    }
   }, []);
 
-  const pullRequestId = defaultPullRequestId ?? bootstrap?.extension.pullRequestId;
+  useEffect(() => {
+    void load([], undefined);
+  }, [load]);
+
+  const reload = useCallback(() => {
+    void load(manualKeys, siteId);
+  }, [load, manualKeys, siteId]);
+
+  function handleAddManualKey(rawKey: string): boolean {
+    const key = rawKey.trim().toUpperCase();
+    if (!isValidIssueKey(key)) return false;
+    if (manualKeys.includes(key) || manualKeys.length >= MAX_MANUAL_KEYS) return false;
+    const next = [...manualKeys, key];
+    setManualKeys(next);
+    void load(next, siteId);
+    return true;
+  }
+
+  async function handleSearchIssues(query: string): Promise<JiraIssueSuggestion[]> {
+    const serving = await fetchIssueSuggestions(query, siteId);
+    if (!serving.result.ok) throw new Error(serving.result.error.message);
+    return serving.result.data;
+  }
+
+  function handleSelectSite(nextSiteId: string) {
+    if (nextSiteId === '') return;
+    setSiteId(nextSiteId);
+    void load(manualKeys, nextSiteId);
+  }
+
+  async function handleRunAnalysis() {
+    setAnalysisState('running');
+    setAnalysisError(null);
+
+    try {
+      const serving = await fetchAnalysis({ manualIssueKeys: manualKeys, siteId });
+      setMode(serving.mode);
+      if (!serving.result.ok) {
+        setAnalysisError(serving.result.error);
+        setAnalysisState('error');
+        return;
+      }
+      setContext(serving.result.data.context);
+      setAnalysis(serving.result.data.analysis);
+      setAnalysisState('ready');
+    } catch {
+      setAnalysisError({
+        code: 'unavailable',
+        message: 'The analysis request failed. Retry in a moment.',
+        retryable: true,
+      });
+      setAnalysisState('error');
+    }
+  }
 
   return (
     <div className="app-shell">
@@ -58,44 +152,67 @@ const App = ({ defaultPullRequestId }: AppProps) => {
         <p className="tagline">Every pull request deserves context.</p>
       </header>
 
-      <main className="content">
-        <section className="intro-card" aria-labelledby="companion-heading">
-          <h2 id="companion-heading">Review companion ready</h2>
-          {pullRequestId ? (
-            <p className="context-line">Connected to pull request <code>#{pullRequestId}</code>.</p>
-          ) : (
-            <p className="context-line">Open this card from a Bitbucket pull request to attach review context.</p>
-          )}
-          <p>
-            This foundation confirms the Forge card is loaded. It is read-only and never approves,
-            rejects, merges, or edits a pull request.
-          </p>
-          {loadError && <p className="notice">Local preview: {loadError}</p>}
-        </section>
+      {mode === 'mock' && (
+        <div className="preview-banner" role="note">
+          <strong>Preview data.</strong> This card is not running inside Bitbucket, so the panels show
+          sample data. Open it from a pull request for real context.
+        </div>
+      )}
 
-        <section className="capability-grid" aria-label="Context capabilities">
-          <article>
-            <span className="status-dot ready" aria-hidden="true" />
-            <h3>Bitbucket PR</h3>
-            <p>Card context and read-only PR retrieval contract are ready.</p>
-          </article>
-          <article>
-            <span className="status-dot planned" aria-hidden="true" />
-            <h3>Jira context</h3>
-            <p>Adapter contract exists; cross-product connection is a documented validation gate.</p>
-          </article>
-          <article>
-            <span className="status-dot planned" aria-hidden="true" />
-            <h3>Confluence docs</h3>
-            <p>Adapter contract exists; no documents are claimed as retrieved yet.</p>
-          </article>
-          <article>
-            <span className="status-dot planned" aria-hidden="true" />
-            <h3>Evidence analysis</h3>
-            <p>Shared contracts and safety rules are ready; analysis has not run.</p>
-          </article>
+      {phase === 'loading' && (
+        <div className="loading-state" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <p>Loading pull request context…</p>
+        </div>
+      )}
+
+      {phase === 'error' && loadError && (
+        <section className="error-state" role="alert">
+          <h2>Context unavailable</h2>
+          <p>{loadError.message}</p>
+          {loadError.retryable && (
+            <button type="button" className="button primary" onClick={reload}>
+              Retry
+            </button>
+          )}
         </section>
-      </main>
+      )}
+
+      {phase === 'ready' && context && (
+        <main className="content">
+          <nav className="section-nav" aria-label="Review sections">
+            {SECTION_LINKS.map((link) => (
+              <a key={link.href} href={link.href} className="section-nav-link">
+                {link.label}
+              </a>
+            ))}
+          </nav>
+          <ConnectionBanner status={connection} selectedSiteId={siteId} onSelectSite={handleSelectSite} />
+          <PrHeader context={context} mode={mode ?? 'mock'} />
+          <LimitationsPanel limitations={context.limitations} onRetry={reload} />
+          <AnalysisPanel
+            analysis={analysis}
+            state={analysisState}
+            error={analysisError}
+            onRun={() => void handleRunAnalysis()}
+          />
+          <RequirementsPanel requirements={analysis?.requirements ?? []} hasAnalysis={analysis !== null} />
+          <FindingsPanel findings={analysis?.findings ?? []} hasAnalysis={analysis !== null} />
+          <LinkedIssuesPanel
+            context={context}
+            manualKeys={manualKeys}
+            onAddManualKey={handleAddManualKey}
+            onSearchIssues={handleSearchIssues}
+          />
+          <ConfluencePanel documents={context.confluenceDocuments} />
+          <HistoricalBugsPanel bugs={context.historicalBugs} />
+          <ChangedFilesPanel context={context} />
+          <footer className="read-only-note">
+            Read-only companion. It never approves, rejects, merges, comments on, or edits a pull
+            request.
+          </footer>
+        </main>
+      )}
     </div>
   );
 };

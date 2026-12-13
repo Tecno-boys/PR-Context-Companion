@@ -18,6 +18,6 @@
     "isolatedModules": true,
     "noEmit": false
   },
-  "include": ["src/**/*", "tests/**/*.ts", "vite.config.ts", "vitest.config.ts", "vitest.e2e.config.ts", "tests/integration/retrieve-context.test"],
+  "include": ["src/**/*", "tests/**/*.ts", "tests/**/*.tsx", "vite.config.ts", "vitest.config.ts", "vitest.e2e.config.ts", "tests/integration/retrieve-context.test"],
   "exclude": ["node_modules", "dist", "static/frontend/dist"]
 }
