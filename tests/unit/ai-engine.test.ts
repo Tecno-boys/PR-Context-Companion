@@ -1171,3 +1171,72 @@ describe('Integration readiness scenarios', () => {
     expect(prompt).toContain('CONTEXT LIMITATIONS');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Week 1-2: relevance prioritization in runAnalysis (mocked providers only)
+// ---------------------------------------------------------------------------
+
+describe('Week 1-2 relevance prioritization', () => {
+  it('fallback extraction prioritizes the PR-linked Jira issue over unrelated issues', async () => {
+    const unrelated: JiraIssue = {
+      id: 'u1',
+      key: 'ZZZ-999',
+      summary: 'Printer spooler jam',
+      description: 'Requirement: Printer must recalibrate the tray.',
+      status: 'OPEN',
+      createdAt: '',
+      updatedAt: '',
+      url: 'https://acme.atlassian.net/browse/ZZZ-999',
+    };
+    const ctx: PrContext = {
+      ...samplePrContext,
+      pullRequest: { ...samplePrContext.pullRequest, description: undefined },
+      jiraIssues: [unrelated, samplePrContext.jiraIssues[0]],
+      confluenceDocuments: [],
+    };
+    const result = await runAnalysis(ctx, [], []);
+    expect(validateCanonical(result, ctx).ok).toBe(true);
+    expect(result.requirements.length).toBeGreaterThan(0);
+    expect(result.requirements[0].sourceIds).toContain('PRJ-123');
+  });
+
+  it('extracts Confluence-sourced requirements with source references when Jira is absent', async () => {
+    const ctx: PrContext = {
+      ...samplePrContext,
+      pullRequest: { ...samplePrContext.pullRequest, description: undefined, linkedIssueKeys: [] },
+      jiraIssue: undefined,
+      jiraIssues: [],
+      issueKeyCandidates: [],
+    };
+    const result = await runAnalysis(ctx, [], []);
+    expect(validateCanonical(result, ctx).ok).toBe(true);
+    const confluenceReq = result.requirements.find(r => r.source.startsWith('Confluence'));
+    expect(confluenceReq).toBeDefined();
+    expect(confluenceReq!.sourceIds).toContain('conf-1');
+  });
+
+  it('prioritizes relevant Confluence documents first in the provider prompt (mocked provider)', async () => {
+    const prompts: string[] = [];
+    const provider: AIProvider = {
+      capabilities: () => ({ available: true, name: 'capture' }),
+      invoke: vi.fn(async (req) => {
+        prompts.push(req.user);
+        return { ok: false, error: 'down' } as ProviderResponse;
+      }),
+    };
+    const ctx: PrContext = {
+      ...samplePrContext,
+      confluenceDocuments: [
+        { id: 'conf-x', title: 'Office party photos', spaceKey: 'FUN', format: 'page', body: 'party pictures' },
+        ...samplePrContext.confluenceDocuments,
+      ],
+    };
+    const result = await runAnalysis(ctx, [makeRequirement()], [], { provider });
+    expect(validateCanonical(result, ctx).ok).toBe(true);
+    expect(prompts.length).toBeGreaterThan(0);
+    const relevantAt = prompts[0].indexOf('Auth Architecture Requirements');
+    const unrelatedAt = prompts[0].indexOf('Office party photos');
+    expect(relevantAt).toBeGreaterThanOrEqual(0);
+    expect(unrelatedAt).toBeGreaterThan(relevantAt);
+  });
+});

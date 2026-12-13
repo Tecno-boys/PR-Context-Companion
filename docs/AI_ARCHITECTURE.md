@@ -28,6 +28,7 @@ PrContext (canonical retrieval: src/context/retrieve.ts -> retrieveContext,
            built on the factory integration adapters)
   -> pure normalization helpers            (src/context/normalization)
   -> rank context items                    (src/context/ranking)
+  -> prioritize and dedupe retrieved issues/docs  (src/analysis/index.ts)
   -> match historical bugs                 (src/context/historical-bugs)
   -> extract requirements                  (src/analysis/requirement-extraction)
   -> verify requirements vs changed files  (requirement-extraction)

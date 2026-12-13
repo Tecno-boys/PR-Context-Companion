@@ -2,19 +2,29 @@
  * Analysis orchestration.
  *
  * Orchestrates the complete pipeline:
- * 1. Use caller-supplied requirements when present (the resolver passes
- *    `requirementsFromIssue` results); otherwise extract requirements from
- *    all context sources.
- * 2. Derive code changes from the supplied diff/changes, falling back to
+ * 1. Derive code changes from the supplied diff/changes, falling back to
  *    `context.diffText` and then `context.changedFiles`.
- * 3. Verify requirements against code changes (conservative: unverified
+ * 2. Deduplicate and relevance-rank Jira issues / Confluence docs so the
+ *    most relevant evidence is prioritized for extraction and prompting
+ *    (reordering only — validation still uses the original context).
+ * 3. Use caller-supplied requirements when present (the resolver passes
+ *    `requirementsFromIssue` results); otherwise extract requirements from
+ *    the prioritized context sources.
+ * 4. Verify requirements against code changes (conservative: unverified
  *    never means "missing" unless the diff is complete).
- * 4. Classify risks (AI provider when configured, heuristic fallback).
- * 5. Sanitize findings so every claim traces to retrieved context, then
+ * 5. Classify risks (AI provider when configured, heuristic fallback).
+ * 6. Sanitize findings so every claim traces to retrieved context, then
  *    pass the canonical resolver gate (`src/analysis/validate.ts`) so the
  *    returned `AnalysisResult` is always safe to render.
  */
-import type { PrContext, Requirement, AnalysisResult, Severity } from '../shared/types';
+import type {
+  ConfluenceDocument,
+  JiraIssue,
+  PrContext,
+  Requirement,
+  AnalysisResult,
+  Severity,
+} from '../shared/types';
 import type { CodeChange } from './diff-analysis';
 import {
   extractRequirementsFromContext,
@@ -22,6 +32,7 @@ import {
   deriveChanges,
 } from './requirement-extraction';
 import { AIRiskClassifier } from './risk-classification';
+import { rankConfluenceDocuments, rankJiraIssues } from '../context/ranking';
 import { sanitizeFindings } from './providers/provider';
 import type { AIProvider } from './providers/provider';
 import { finalizeAnalysis, validateAnalysisResult, MAX_TEXT_CHARS } from './validate';
@@ -45,6 +56,34 @@ function boundRequirements(requirements: Requirement[]): Requirement[] {
   }));
 }
 
+function dedupeBy<T>(items: T[], keyOf: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = keyOf(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * Initial relevance prioritization (Week 1-2 scope): deduplicate retrieved
+ * Jira issues / Confluence documents and order them by relevance to this PR
+ * and its changes. This only reorders evidence — the set of IDs, URLs and
+ * paths is unchanged, so evidence validation against the original context
+ * remains exact. Developer 1's retrieval already bounds sizes and records
+ * truncation; this step decides what the engine looks at first.
+ */
+function prioritizeContext(context: PrContext, changes: CodeChange[]): PrContext {
+  const issues = dedupeBy<JiraIssue>(context.jiraIssues, (i) => i.key || i.id);
+  const docs = dedupeBy<ConfluenceDocument>(context.confluenceDocuments, (d) => d.id || d.title);
+  return {
+    ...context,
+    jiraIssues: rankJiraIssues(issues, context.pullRequest, changes).map((r) => r.item),
+    confluenceDocuments: rankConfluenceDocuments(docs, context.pullRequest, changes).map((r) => r.item),
+  };
+}
+
 /** Optional dependency injection for the live model provider. The Forge
  * resolver does not pass one today; production wiring belongs in the
  * Forge backend (see docs/AI_INTEGRATION_HANDOFF.md), never in the UI. */
@@ -60,27 +99,34 @@ export async function runAnalysis(
   changes: CodeChange[],
   options: RunAnalysisOptions = {},
 ): Promise<AnalysisResult> {
-  // 1. Requirements: caller-supplied wins; otherwise extract from context.
-  const baseRequirements = requirements.length > 0
-    ? requirements
-    : extractRequirementsFromContext(context);
-
-  // 2. Changes: caller-supplied wins; otherwise derive from the context.
+  // 1. Changes: caller-supplied wins; otherwise derive from the context.
   const effectiveChanges = changes.length > 0 ? changes : deriveChanges(context);
 
-  // 3. Assess requirement coverage against changed files/diff.
+  // 2. Prioritize context: dedupe + relevance-rank issues/docs so the most
+  // relevant evidence drives extraction and prompting first.
+  const prioritizedContext = prioritizeContext(context, effectiveChanges);
+
+  // 3. Requirements: caller-supplied wins; otherwise extract from the
+  // prioritized context.
+  const baseRequirements = requirements.length > 0
+    ? requirements
+    : extractRequirementsFromContext(prioritizedContext);
+
+  // 4. Assess requirement coverage against changed files/diff.
   const verifiedRequirements = boundRequirements(
     assessRequirementStatuses(baseRequirements, effectiveChanges, context),
   );
 
-  // 4. Classify risks (AI provider when configured, heuristic fallback).
+  // 5. Classify risks (AI provider when configured, heuristic fallback).
+  // The classifier receives the prioritized ordering; sanitization and
+  // validation below still run against the original context.
   // Explicit injection wins; the legacy globalThis seam remains only as a
   // backwards-compatible fallback for existing test/host wiring.
   const provider = options.provider
     ?? ((globalThis as Record<string, unknown>)['aiProvider'] as AIProvider | undefined)
     ?? null;
   const classifier = new AIRiskClassifier(provider);
-  const findings = await classifier.classify(context, verifiedRequirements, effectiveChanges);
+  const findings = await classifier.classify(prioritizedContext, verifiedRequirements, effectiveChanges);
 
   const candidate: AnalysisResult = {
     analysisId: `analysis-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
@@ -92,7 +138,7 @@ export async function runAnalysis(
     findings,
   };
 
-  // 5. Sanitize unsupported findings, finalize limitations/status, and
+  // 6. Sanitize unsupported findings, finalize limitations/status, and
   // guarantee the canonical gate passes before returning.
   const sanitized = sanitizeFindings(candidate, context, verifiedRequirements, effectiveChanges);
   const finalized = finalizeAnalysis(
