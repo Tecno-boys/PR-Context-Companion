@@ -175,7 +175,7 @@ export function createResolverService(config: ServiceConfig) {
         repositoryUuid: ref.repositoryId,
         pullRequestId: ref.pullRequestId,
       };
-      let atlassian: 'connected' | 'not-connected' | 'unavailable' = 'unavailable';
+      let atlassian: 'connected' | 'not-connected' | 'unavailable';
       try {
         atlassian = (await config.atlassianTransport.hasCredentials()) ? 'connected' : 'not-connected';
       } catch {
