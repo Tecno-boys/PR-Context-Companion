@@ -1,0 +1,92 @@
+{
+  "pullRequest": {
+    "id": "pr-1",
+    "key": "PRJ-123",
+    "title": "Add passwordless login via magic link",
+    "description": "Requirement: Users must be able to log in without a password.\n\nAcceptance criteria:\n- Magic link is sent by email\n- Link expires in 30 minutes\n- User is redirected to dashboard after login",
+    "state": "OPEN",
+    "createdAt": "2026-01-01T00:00:00Z",
+    "updatedAt": "2026-01-02T00:00:00Z",
+    "author": {
+      "displayName": "Alice",
+      "accountId": "alice-123"
+    },
+    "source": {
+      "branch": {
+        "name": "feature/magic-link"
+      },
+      "targetBranch": "main"
+    },
+    "destination": {
+      "branch": {
+        "name": "main"
+      }
+    },
+    "reviewers": [
+      "Bob"
+    ],
+    "linkedIssueKeys": [
+      "PRJ-123"
+    ],
+    "url": "https://bitbucket.org/acme/app/pull-requests/1"
+  },
+  "repository": {
+    "id": "repo-1",
+    "fullName": "acme/app",
+    "name": "app",
+    "type": "repo"
+  },
+  "jiraIssues": [
+    {
+      "id": "jira-123",
+      "key": "PRJ-123",
+      "summary": "Add passwordless login",
+      "description": "Requirement: Users must be able to log in without password.\n\nAcceptance criteria:\n- Magic link sent\n- Expires in 30 min",
+      "status": "IN_PROGRESS",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-02T00:00:00Z",
+      "url": "https://acme.atlassian.net/browse/PRJ-123"
+    }
+  ],
+  "confluenceDocuments": [
+    {
+      "id": "conf-1",
+      "title": "Auth Architecture Requirements",
+      "spaceKey": "DEV",
+      "format": "page",
+      "body": "<h2>Requirements</h2><p>Passwordless login must use magic links.</p>"
+    }
+  ],
+  "historicalBugs": [
+    {
+      "id": "bug-1",
+      "key": "PRJ-999",
+      "title": "Magic link expiry redirect loop",
+      "status": "CLOSED",
+      "severity": {
+        "name": "High"
+      },
+      "url": "https://acme.atlassian.net/browse/PRJ-999"
+    }
+  ],
+  "changedFiles": [
+    {
+      "path": "src/auth/magic-link.ts",
+      "additions": 120,
+      "deletions": 0,
+      "status": "A"
+    },
+    {
+      "path": "src/auth/magic-link.test.ts",
+      "additions": 80,
+      "deletions": 0,
+      "status": "A"
+    }
+  ],
+  "diffAvailable": true,
+  "diffText": "diff --git a/src/auth/magic-link.ts b/src/auth/magic-link.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/auth/magic-link.ts\n@@ -0,0 +1,3 @@\n+export function sendMagicLink() {}\n+export function verifyMagicLink() {}\n",
+  "diffTruncated": false,
+  "changedFilesTruncated": false,
+  "issueKeyCandidates": [],
+  "limitations": []
+}

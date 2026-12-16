@@ -112,6 +112,18 @@ export interface HistoricalBug {
   resolvedAt?: string;
 }
 
+/** Assessed coverage of a requirement by the PR's code changes.
+ * `supported_by_change`: strong evidence (source ID in a changed path, or
+ * requirement terms present in the diff). `potential_gap`: complete diff
+ * with no matching evidence. `needs_human_verification`: evidence is
+ * incomplete, indirect, or ambiguous — never proof of a gap.
+ * `not_applicable`: the requirement's sources are unrelated to this PR. */
+export type RequirementStatus =
+  | 'supported_by_change'
+  | 'potential_gap'
+  | 'needs_human_verification'
+  | 'not_applicable';
+
 /** A requirement extracted from a Jira issue, Confluence doc or spec. */
 export interface Requirement {
   id: string;
@@ -120,6 +132,10 @@ export interface Requirement {
   sourceIds: string[];
   acceptanceCriteria: string[];
   verified: boolean;
+  /** Assessed coverage status (optional for backwards compatibility). */
+  status?: RequirementStatus;
+  /** Human-readable justification for `status`, citing the evidence used. */
+  statusExplanation?: string;
 }
 
 // ---------------------------------------------------------------------------

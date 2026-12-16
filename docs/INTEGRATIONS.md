@@ -105,7 +105,7 @@ All resolvers are read-only. Except `getBootstrap`, they return `ResolverResult<
 | `searchJiraIssues` | `{ query, siteId? }` | `JiraIssueSuggestion[]` |
 | `analyzePullRequest` | `{ manualIssueKeys?, siteId? }` | `PrAnalysisResponse` = `{ context, analysis }` |
 
-`analyzePullRequest` runs the current analysis scaffold, validates its output with `src/analysis/validate.ts` (schema plus evidence-only policy: cited URLs/IDs/files must exist in the retrieved context; no `missing-implementation` claims when the diff is unavailable or truncated), then forces `status: incomplete` and surfaces limitations whenever source material is missing. Developer 2 replaces the `runAnalysis` call; the validation gate stays.
+`analyzePullRequest` runs Developer 2's `runAnalysis` pipeline (requirements from `requirementsFromIssue`, changes derived from `PrContext`, conservative requirement-status assessment, heuristic or injected-provider risk classification, evidence sanitization), validates its output with `src/analysis/validate.ts` (schema plus evidence-only policy: cited URLs/IDs/files must exist in the retrieved context; no `missing-implementation` claims when the diff is unavailable/truncated or the changed-file list is truncated), then forces `status: incomplete` and surfaces limitations whenever source material is missing. The validation gate stays at the resolver boundary. See `docs/AI_INTEGRATION_HANDOFF.md`.
 
 ## Required manual team setup
 
@@ -141,4 +141,4 @@ No live Atlassian request has been made from this repository; adapters are verif
 | Jira | Implemented; tested with fakes | Issue, acceptance criteria, links and manual search implemented; not yet run against a tenant. |
 | Confluence | Implemented; tested with fakes | Linked/mentioning/keyword retrieval implemented; not yet run against a tenant. |
 | Historical bugs | Implemented (baseline ranking) | Explainable term/component/label matching; refinement is D2-4. |
-| AI | Contracts, safety prompt, output validator | No model call is made; scaffold analysis only. |
+| AI | Developer 2 pipeline (`runAnalysis`), safety prompts, provider abstraction, canonical validator | Deterministic heuristic analysis runs through the resolver today; no live model provider is configured yet (see `docs/AI_INTEGRATION_HANDOFF.md` §5). |

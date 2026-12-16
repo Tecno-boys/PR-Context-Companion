@@ -4,7 +4,7 @@
 
 PR Context Companion is a read-only Atlassian Forge app for Bitbucket pull-request review. It gives a reviewer one place to inspect the PR, linked Jira requirements, relevant Confluence material, historical bugs, and evidence-backed risk findings. It assists a human reviewer; it never approves, rejects, merges, or changes code.
 
-This repository is the Codegeist 2026 foundation. The Bitbucket card, Custom UI shell, resolver boundary, TypeScript contracts, tests, CI, and planning documents are implemented. Bitbucket, Jira and Confluence retrieval adapters, issue-key discovery, context normalization and AI-output validation are implemented and unit/integration tested against fakes; they have **not yet been run against a live tenant** (see the checklist in docs/INTEGRATIONS.md). AI analysis itself is still a scaffold.
+This repository is the Codegeist 2026 foundation. The Bitbucket card, Custom UI shell, resolver boundary, TypeScript contracts, tests, CI, and planning documents are implemented. Bitbucket, Jira and Confluence retrieval adapters, issue-key discovery, context normalization and AI-output validation are implemented and unit/integration tested against fakes; they have **not yet been run against a live tenant** (see the checklist in docs/INTEGRATIONS.md). The AI analysis pipeline is implemented and validated with mocked providers; live model integration is the next integration step.
 
 ## The problem
 

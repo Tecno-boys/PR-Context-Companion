@@ -59,3 +59,25 @@ PR text, code, Jira issues, comments, and Confluence pages are untrusted data, e
 ## Evaluation
 
 Maintain a versioned fixture suite with: direct match, deliberate mismatch, no linked issue, unavailable diff, truncated diff, unrelated Confluence document, historical bug false positive, and prompt-injection content. Score evidence precision, unsupported-claim rate, limitation disclosure, source-link validity, and reviewer usefulness. Feature work does not ship if it increases unsupported findings.
+
+
+## Requirement statuses (Developer 2, 2026-12-09)
+
+Each extracted requirement may carry an assessed `status` (optional,
+non-breaking addition to the shared contract):
+
+- `supported_by_change` — strong evidence only: a source ID in a changed
+  path, or requirement terms present in the diff content.
+- `needs_human_verification` — related files changed but the evidence
+  does not establish implementation (e.g. an auth controller changed, but
+  account lockout cannot be confirmed), or the diff is unavailable /
+  truncated, or there are no changes to compare. Never a proof of a gap.
+- `potential_gap` — complete diff, changes exist, and no path or diff
+  evidence matches the requirement at all.
+- `not_applicable` — none of the requirement's source IDs belong to this
+  pull request's context.
+
+Provider calls are wrapped with per-attempt timeouts and bounded retries
+(`invokeWithRetry`); on any provider failure the deterministic heuristic
+classifier takes over. Prompts label all retrieved content as untrusted
+data and bound diff/description size with disclosed truncation.

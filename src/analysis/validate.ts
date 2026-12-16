@@ -31,6 +31,7 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 const CONFIDENCES = ['high', 'medium', 'low'];
 const CATEGORIES = ['requirement-mismatch', 'regression-risk', 'missing-implementation', 'performance', 'security', 'documentation'];
 const EVIDENCE_TYPES = ['diff', 'jira', 'confluence', 'bitbucket', 'historicalBug', 'analysis'];
+const REQUIREMENT_STATUSES = ['supported_by_change', 'potential_gap', 'needs_human_verification', 'not_applicable'];
 
 export const MAX_FINDINGS = 50;
 export const MAX_TEXT_CHARS = 5_000;
@@ -100,11 +101,17 @@ export function validateAnalysisResult(raw: unknown, context?: PrContext): Valid
       stringArray(r.sourceIds, `${p}.sourceIds`);
       stringArray(r.acceptanceCriteria, `${p}.acceptanceCriteria`);
       if (typeof r.verified !== 'boolean') bad(`${p}.verified`, 'Must be a boolean.');
+      // Optional Developer 2 coverage fields: absent is backward-compatible,
+      // but when present they must satisfy the shared contract exactly.
+      if (r.status !== undefined) oneOf(r.status, REQUIREMENT_STATUSES, `${p}.status`);
+      if (r.statusExplanation !== undefined) text(r.statusExplanation, `${p}.statusExplanation`);
     });
   }
 
   const known = context ? knownSources(context) : undefined;
-  const absenceClaimsAllowed = context ? context.diffAvailable && !context.diffTruncated : true;
+  const absenceClaimsAllowed = context
+    ? context.diffAvailable && !context.diffTruncated && !context.changedFilesTruncated
+    : true;
 
   if (!Array.isArray(raw.findings)) bad('findings', 'Must be an array.');
   else {
@@ -122,7 +129,7 @@ export function validateAnalysisResult(raw: unknown, context?: PrContext): Valid
       text(f.reviewerQuestion, `${p}.reviewerQuestion`);
 
       if (f.category === 'missing-implementation' && !absenceClaimsAllowed) {
-        bad(`${p}.category`, 'A missing-implementation claim is not allowed when the diff is unavailable or truncated.');
+        bad(`${p}.category`, 'A missing-implementation claim is not allowed when the diff is unavailable/truncated or the changed-file list is truncated.');
       }
 
       if (!Array.isArray(f.evidence) || f.evidence.length === 0) {
