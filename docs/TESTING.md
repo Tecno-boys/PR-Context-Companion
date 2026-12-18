@@ -55,3 +55,10 @@ If deployment automation is added later, use a separate manually approved workfl
 ## Test data and privacy
 
 Use fabricated or approved development data. Do not put customer diffs, API responses, access tokens, or model prompts containing sensitive project data into test fixtures, CI logs, screenshots, or the repository.
+## Backend flow, provider and diagnostics tests
+
+- `tests/integration/analysis-flow.test.ts` drives the real resolver service end to end with fake Bitbucket/Jira/Confluence: normalized context to engine to validated response, what the model receives (and that it receives no secrets), hostile model output, model failure fallback, the deadline handed to the provider, PR scenarios (no key, merged, many keys, huge or unavailable diff), Jira/Confluence failures, request-ID correlation and log content.
+- `tests/unit/http-provider.test.ts` covers request shapes, configuration validation, generic errors that never contain the key, timeouts and deadline handling, using fake `fetch`.
+- `tests/unit/diagnostics.test.ts` covers redaction and timing.
+- Safeguard tests were checked by mutation: disabling every fabricated-source layer fails the hostile-model test, and disabling redaction fails the log tests.
+- None of this proves a live model or live Atlassian behaves as expected.

@@ -103,7 +103,7 @@ All resolvers are read-only. Except `getBootstrap`, they return `ResolverResult<
 | `getAtlassianStatus` | `{ siteId? }` | `AtlassianConnectionStatus` (`connected` means the app's credentials are configured) |
 | `getPrContext` | `{ manualIssueKeys?, siteId? }` | `PrContext` (with `limitations`, `issueKeyCandidates`) |
 | `searchJiraIssues` | `{ query, siteId? }` | `JiraIssueSuggestion[]` |
-| `analyzePullRequest` | `{ manualIssueKeys?, siteId? }` | `PrAnalysisResponse` = `{ context, analysis }` |
+| `analyzePullRequest` | `{ manualIssueKeys?, siteId? }` | `PrAnalysisResponse` = `{ context, analysis }`. Failures include `error.requestId`. |
 
 `analyzePullRequest` runs Developer 2's `runAnalysis` pipeline (requirements from `requirementsFromIssue`, changes derived from `PrContext`, conservative requirement-status assessment, heuristic or injected-provider risk classification, evidence sanitization), validates its output with `src/analysis/validate.ts` (schema plus evidence-only policy: cited URLs/IDs/files must exist in the retrieved context; no `missing-implementation` claims when the diff is unavailable/truncated or the changed-file list is truncated), then forces `status: incomplete` and surfaces limitations whenever source material is missing. The validation gate stays at the resolver boundary. See `docs/AI_INTEGRATION_HANDOFF.md`.
 
@@ -121,6 +121,37 @@ All resolvers are read-only. Except `getBootstrap`, they return `ResolverResult<
    ```
 6. `npm run build && forge deploy -e development`, then `forge install` into a Bitbucket **team workspace**.
 7. Create fixtures: a PR whose title/branch has a Jira key, an issue with acceptance criteria, a Confluence page linked from that issue, and a known historical bug.
+
+## AI provider (optional, off by default)
+
+The analysis engine (Developer 2) always runs. Without a model it uses deterministic rules. A server-side model can be added without code changes:
+
+```bash
+forge variables set AI_PROVIDER anthropic -e development      # anthropic | openai | openai-compatible
+forge variables set AI_MODEL <exact-model-id> -e development
+forge variables set --encrypt AI_API_KEY -e development       # prompts for the value
+forge variables set AI_BASE_URL https://host/v1 -e development # only for openai-compatible, or a non-default endpoint
+```
+
+Then add the model host to `manifest.yml` under `permissions.external.fetch.backend` (see the commented example there), run `forge deploy`, and `forge install --upgrade`. Nothing is sent to a model until all of this is done.
+
+Implementation: `src/analysis/providers/http-provider.ts`.
+
+- Incomplete or unsafe configuration (missing key, non-https URL, URL with credentials) yields no provider, and the deterministic engine is used. The bootstrap resolver reports `analysis: 'heuristic'` or `'model-assisted'`.
+- The key is sent only to the configured https host, only in a request header. It is never logged and never appears in errors; failures are generic (`model API returned HTTP 401`, `model call timed out`).
+- **Every model answer is untrusted.** It must parse as JSON, pass the canonical validator, and cite only sources present in the retrieved context. Findings citing anything else are dropped with a limitation.
+- **Data egress:** enabling a model sends PR, Jira and Confluence excerpts to that vendor. The team must approve the vendor's retention and region terms first, and disclose it in the submission.
+- The classifier asks for `maxTokens: 2000`. A full analysis can exceed that, producing truncated JSON that is rejected and replaced by the deterministic result. If live testing shows this, raise it in `AIRiskClassifier` (Developer 2).
+
+### Time budget
+
+Forge resolvers are cut off at 25 seconds. `analyzePullRequest` uses one 23-second deadline: retrieval gets 12 seconds, and the model gets what remains. The model call is skipped (no request is sent) when under about 4.5 seconds remain, and each attempt is capped at the remaining time, so the reviewer gets the deterministic result rather than a timeout. A slow model may therefore fall back to the deterministic engine often. If that happens in practice, the fix is to run analysis through Forge's async event queue and poll for the result; that changes the resolver contract, so agree it with Developer 3 first.
+
+## Diagnostics
+
+Every resolver call writes structured JSON lines to the Forge log (`forge logs -e development`), correlated by `requestId`: `retrieve.done` and `analysis.done` with durations, `context.summary` (file/issue/doc/bug counts, truncation flags, limitation codes), `analysis.start` (engine, time left), `analysis.result` (status, risk, counts), and `resolver.ok` or `resolver.failed` (error code and source). Failed resolver responses carry the same `requestId` in `error.requestId` so a user report can be matched to the log.
+
+The logger accepts counts, booleans and short code-like strings only. Other strings, and anything credential-shaped, are logged as `[redacted]`. Call sites never pass PR, Jira, Confluence, diff or prompt content. Tests assert that none of that content, and no token, appears in logs.
 
 ## Unverified until run against a live tenant
 

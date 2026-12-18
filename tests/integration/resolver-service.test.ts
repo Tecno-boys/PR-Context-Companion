@@ -124,7 +124,7 @@ describe('resolver service — connection and manual selection', () => {
 
   it('bootstrap exposes capability state without any secrets', async () => {
     const boot = await service().svc.getBootstrap(FORGE_CONTEXT);
-    expect(boot).toMatchObject({ product: 'bitbucket', capabilities: { pullRequestRead: true, jiraContext: 'connected', confluenceContext: 'connected', analysis: 'not-run' } });
+    expect(boot).toMatchObject({ product: 'bitbucket', capabilities: { pullRequestRead: true, jiraContext: 'connected', confluenceContext: 'connected', analysis: 'heuristic' } });
     const off = await service({ atlassian: { connected: false } }).svc.getBootstrap({});
     expect(off).toMatchObject({ product: 'unknown', capabilities: { pullRequestRead: false, jiraContext: 'not-connected' } });
   });

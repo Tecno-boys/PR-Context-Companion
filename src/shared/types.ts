@@ -282,6 +282,8 @@ export interface ResolverError {
     | 'analysis-invalid';
   message: string;
   retryable: boolean;
+  /** Correlates this failure with backend logs (`forge logs`). Safe to show to the user. */
+  requestId?: string;
 }
 
 export type ResolverResult<T> = { ok: true; data: T } | { ok: false; error: ResolverError };
@@ -319,7 +321,8 @@ export interface AppBootstrap {
     pullRequestRead: boolean;
     jiraContext: 'planned' | 'unavailable' | 'not-connected' | 'connected';
     confluenceContext: 'planned' | 'unavailable' | 'not-connected' | 'connected';
-    analysis: 'not-run';
+    /** `heuristic` = deterministic engine only; `model-assisted` = a server-side model is configured. */
+    analysis: 'not-run' | 'heuristic' | 'model-assisted';
   };
 }
 
