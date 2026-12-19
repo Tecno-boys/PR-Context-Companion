@@ -10,6 +10,9 @@
  * - Everything is read-only. There is no approve/reject/merge/comment/write path.
  */
 import { finalizeAnalysis, validateAnalysisResult } from '../analysis/validate';
+import type { AIProvider } from '../analysis/providers/provider';
+import type { AiConfigState } from '../analysis/providers/http-provider';
+import { createDiagnostics, type DiagSink, type Diagnostics } from '../diagnostics';
 import { runAnalysis } from '../analysis';
 import { createAtlassianClient, selectSite, type AtlassianClient, type SitePreference } from '../integrations/atlassian/client';
 import type { AtlassianTransport } from '../integrations/atlassian/transport';
@@ -39,7 +42,26 @@ export interface ServiceConfig {
   siteUrl?: string;
   /** Override for tests. */
   createPolicy?: () => RequestPolicy;
+  /**
+   * Builds the server-side model provider for a request that must finish by
+   * `deadlineAt`. Returning null (or omitting this) uses the deterministic engine only.
+   */
+  createProvider?: (deadlineAt: number) => AIProvider | null;
+  /** Whether a model is configured; reported through `getBootstrap`. */
+  aiState?: AiConfigState;
+  /** Log destination (tests inject one; defaults to `console`). */
+  diagnosticsSink?: DiagSink;
+  now?: () => number;
 }
+
+/**
+ * Time budgets. Forge resolvers are cut off at 25 seconds, so analysis shares
+ * one deadline: retrieval gets the first part and the model gets what remains.
+ * When too little time is left the model is skipped and the deterministic
+ * engine answers, so the reviewer always gets a result instead of a timeout.
+ */
+export const ANALYSIS_BUDGET_MS = 23_000;
+export const ANALYSIS_RETRIEVAL_BUDGET_MS = 12_000;
 
 type Json = Record<string, unknown>;
 const asRecord = (v: unknown): Json => (v !== null && typeof v === 'object' ? (v as Json) : {});
@@ -88,19 +110,45 @@ function parseSiteId(value: unknown): string | undefined {
   return value;
 }
 
-async function guard<T>(operation: () => Promise<T>): Promise<ResolverResult<T>> {
+async function guard<T>(diag: Diagnostics, operation: () => Promise<T>): Promise<ResolverResult<T>> {
   try {
-    return { ok: true, data: await operation() };
+    const data = await operation();
+    diag.info('resolver.ok');
+    return { ok: true, data };
   } catch (error) {
-    const resolverError = toResolverError(error);
-    // Log only the error class: never bodies, tokens or URLs.
-    console.error('resolver failed', { code: resolverError.code, source: (error as { source?: string })?.source });
+    const resolverError = { ...toResolverError(error), requestId: diag.requestId };
+    // Only the error class is logged: never response bodies, tokens or URLs.
+    diag.error('resolver.failed', {
+      code: resolverError.code,
+      source: (error as { source?: string })?.source,
+      retryable: resolverError.retryable,
+    });
     return { ok: false, error: resolverError };
   }
 }
 
+/** Counts and codes only: safe to log. */
+export function contextSummary(context: PrContext | undefined): Record<string, number | boolean | string[]> {
+  if (!context) return {};
+  return {
+    files: context.changedFiles.length,
+    filesTruncated: context.changedFilesTruncated,
+    diffAvailable: context.diffAvailable,
+    diffTruncated: context.diffTruncated,
+    keys: context.issueKeyCandidates.length,
+    issues: context.jiraIssues.length,
+    docs: context.confluenceDocuments.length,
+    bugs: context.historicalBugs.length,
+    limitations: context.limitations.length,
+    limitationCodes: [...new Set(context.limitations.map((l) => l.code))],
+  };
+}
+
 export function createResolverService(config: ServiceConfig) {
-  const newPolicy = config.createPolicy ?? (() => policyWithBudget());
+  const newPolicy = (budgetMs?: number) => (config.createPolicy ? config.createPolicy() : policyWithBudget(budgetMs));
+  const now = config.now ?? Date.now;
+  const sink = config.diagnosticsSink ?? console;
+  const diagnosticsFor = (operation: string) => createDiagnostics(operation, sink, now);
 
   function atlassianClient(policy: RequestPolicy, siteId?: string): AtlassianClient {
     const preference: SitePreference = { siteId, siteUrl: config.siteUrl };
@@ -125,7 +173,7 @@ export function createResolverService(config: ServiceConfig) {
     }
   }
 
-  async function loadContext(ctx: unknown, payload: unknown): Promise<PrContext> {
+  async function loadContext(ctx: unknown, payload: unknown, budgetMs?: number): Promise<PrContext> {
     const body = asRecord(payload);
     const ref = extractPrRef(ctx);
     const input: PrContextInput = {
@@ -133,7 +181,7 @@ export function createResolverService(config: ServiceConfig) {
       manualIssueKeys: parseManualKeys(body.manualIssueKeys),
       siteId: parseSiteId(body.siteId),
     };
-    const deps = await buildDeps(newPolicy(), input.siteId);
+    const deps = await buildDeps(newPolicy(budgetMs), input.siteId);
     return retrieveContext(input, deps);
   }
 
@@ -188,20 +236,26 @@ export function createResolverService(config: ServiceConfig) {
           pullRequestRead: Boolean(ref.pullRequestId && ref.repositoryId && ref.workspaceId),
           jiraContext: atlassian,
           confluenceContext: atlassian,
-          analysis: 'not-run',
+          analysis: config.aiState === 'configured' ? 'model-assisted' : 'heuristic',
         },
       };
     },
 
     getAtlassianStatus: (payload: unknown): Promise<ResolverResult<AtlassianConnectionStatus>> =>
-      guard(() => connectionStatus(parseSiteId(asRecord(payload).siteId))),
+      guard(diagnosticsFor('getAtlassianStatus'), () => connectionStatus(parseSiteId(asRecord(payload).siteId))),
 
-    getPrContext: (ctx: unknown, payload: unknown): Promise<ResolverResult<PrContext>> =>
-      guard(() => loadContext(ctx, payload)),
+    getPrContext: (ctx: unknown, payload: unknown): Promise<ResolverResult<PrContext>> => {
+      const diag = diagnosticsFor('getPrContext');
+      return guard(diag, async () => {
+        const context = await diag.time('retrieve', () => loadContext(ctx, payload));
+        diag.info('context.summary', contextSummary(context));
+        return context;
+      });
+    },
 
     /** Manual Jira selection fallback: find issues by key or summary text. */
     searchJiraIssues: (payload: unknown): Promise<ResolverResult<JiraIssueSuggestion[]>> =>
-      guard(async () => {
+      guard(diagnosticsFor('searchJiraIssues'), async () => {
         const body = asRecord(payload);
         const query = typeof body.query === 'string' ? body.query.trim().slice(0, MAX_QUERY_CHARS) : '';
         if (query === '') throw new IntegrationError('invalid-input', 'context', 'Enter an issue key or part of its summary.');
@@ -210,22 +264,43 @@ export function createResolverService(config: ServiceConfig) {
         return createJiraApi(client).searchIssues(query, 10);
       }),
 
-    analyzePullRequest: (ctx: unknown, payload: unknown): Promise<ResolverResult<PrAnalysisResponse>> =>
-      guard(async () => {
-        const context = await loadContext(ctx, payload);
+    analyzePullRequest: (ctx: unknown, payload: unknown): Promise<ResolverResult<PrAnalysisResponse>> => {
+      const diag = diagnosticsFor('analyzePullRequest');
+      return guard(diag, async () => {
+        const deadlineAt = now() + ANALYSIS_BUDGET_MS;
+
+        const context = await diag.time('retrieve', () => loadContext(ctx, payload, ANALYSIS_RETRIEVAL_BUDGET_MS));
+        diag.info('context.summary', contextSummary(context));
+
         const requirements = context.jiraIssues.flatMap(requirementsFromIssue);
-        // Developer 2 analysis pipeline: requirement extraction inputs are
-        // supplied here; runAnalysis derives changes from PrContext, assesses
-        // requirement coverage, classifies risks, sanitizes findings, and
-        // returns a candidate for the canonical re-validation below.
-        const raw = await runAnalysis(context, requirements, []);
+        const provider = config.createProvider?.(deadlineAt) ?? null;
+        diag.info('analysis.start', {
+          requirements: requirements.length,
+          engine: provider ? 'model-assisted' : 'heuristic',
+          msLeft: deadlineAt - now(),
+        });
+
+        // Developer 2 pipeline: derives changes from PrContext, assesses coverage, classifies
+        // risks (model when a provider is supplied, deterministic rules otherwise), sanitizes
+        // findings, and returns a candidate for the canonical re-validation below.
+        const raw = await diag.time('analysis', () => runAnalysis(context, requirements, [], { provider }));
+
         const validation = validateAnalysisResult(raw, context);
         if (!validation.ok) {
-          console.error('analysis output rejected', { issues: validation.issues.length });
+          diag.error('analysis.rejected', { issues: validation.issues.length });
           throw new IntegrationError('bad-response', 'context', 'The analysis output failed validation and was discarded.');
         }
-        return { context, analysis: finalizeAnalysis(validation.value, context) };
-      }),
+        const analysis = finalizeAnalysis(validation.value, context);
+        diag.info('analysis.result', {
+          status: analysis.status,
+          risk: analysis.overallRisk,
+          findings: analysis.findings.length,
+          requirements: analysis.requirements.length,
+          limitations: analysis.limitations.length,
+        });
+        return { context, analysis };
+      });
+    },
   };
 }
 

@@ -33,6 +33,11 @@ permissions:
         # clients in auth providers. See docs/INTEGRATIONS.md ("Cross-product decision").
         - address: '*.atlassian.net'
           inScopeEUD: true
+        # Optional server-side model. Add ONLY the exact host the team has approved, then redeploy.
+        # Nothing is sent to a model unless AI_PROVIDER, AI_MODEL and AI_API_KEY are also set
+        # (see docs/INTEGRATIONS.md, "AI provider"). Example, not enabled:
+        #   - address: 'api.anthropic.com'
+        #     inScopeEUD: true
 
 app:
   id: ari:cloud:ecosystem::app/6a6fac66-2fba-4e04-a2a8-7698c4f14b83
